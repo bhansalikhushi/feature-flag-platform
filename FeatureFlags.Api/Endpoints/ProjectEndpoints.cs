@@ -61,6 +61,11 @@ public static class ProjectEndpoints
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
         });
 
+        // Resources owned by a project.
+        var project = g.MapGroup("/{projectId:guid}");
+        project.MapEnvironments();
+        project.MapFlags();
+
         return org;
     }
 
