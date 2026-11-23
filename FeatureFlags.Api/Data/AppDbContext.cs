@@ -1,0 +1,55 @@
+using FeatureFlags.Core.Entities;
+using Microsoft.EntityFrameworkCore;
+using Environment = FeatureFlags.Core.Entities.Environment;
+
+namespace FeatureFlags.Api.Data;
+
+public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    public DbSet<Organization> Organizations => Set<Organization>();
+    public DbSet<Project> Projects => Set<Project>();
+    public DbSet<Environment> Environments => Set<Environment>();
+    public DbSet<Flag> Flags => Set<Flag>();
+    public DbSet<FlagState> FlagStates => Set<FlagState>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<Organization>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200);
+        });
+
+        b.Entity<Project>(e =>
+        {
+            e.Property(x => x.Key).HasMaxLength(100);
+            e.Property(x => x.Name).HasMaxLength(200);
+            // Keys are unique within an organization, not globally.
+            e.HasIndex(x => new { x.OrganizationId, x.Key }).IsUnique();
+            e.HasOne(x => x.Organization).WithMany(o => o.Projects).HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Environment>(e =>
+        {
+            e.Property(x => x.Key).HasMaxLength(100);
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.HasIndex(x => new { x.ProjectId, x.Key }).IsUnique();
+            e.HasOne(x => x.Project).WithMany(p => p.Environments).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Flag>(e =>
+        {
+            e.Property(x => x.Key).HasMaxLength(100);
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.Description).HasMaxLength(1000);
+            e.HasIndex(x => new { x.ProjectId, x.Key }).IsUnique();
+            e.HasOne(x => x.Project).WithMany(p => p.Flags).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<FlagState>(e =>
+        {
+            e.HasKey(x => new { x.FlagId, x.EnvironmentId });
+            e.HasOne(x => x.Flag).WithMany(f => f.States).HasForeignKey(x => x.FlagId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Environment).WithMany().HasForeignKey(x => x.EnvironmentId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+}
