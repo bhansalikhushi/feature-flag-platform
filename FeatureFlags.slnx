@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="FeatureFlags.Api/FeatureFlags.Api.csproj" />
+  <Project Path="FeatureFlags.Core/FeatureFlags.Core.csproj" />
+  <Project Path="FeatureFlags.Tests/FeatureFlags.Tests.csproj" />
+</Solution>
