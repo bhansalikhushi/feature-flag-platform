@@ -1,5 +1,6 @@
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Entities;
+using FeatureFlags.Core.Evaluation;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -7,8 +8,11 @@ namespace FeatureFlags.Api.Endpoints;
 
 public record CreateFlagRequest(string Key, string Name, string? Description);
 public record UpdateFlagRequest(string Name, string? Description);
-public record SetFlagStateRequest(bool Enabled);
-public record FlagEnvironmentState(string EnvironmentKey, bool Enabled, DateTime UpdatedAt);
+public record ConditionDto(string Attribute, ConditionOperator Operator, List<string> Values);
+public record RuleDto(List<ConditionDto> Conditions);
+/// <summary>Rules omitted (null) leaves existing rules untouched; an empty list clears them.</summary>
+public record SetFlagStateRequest(bool Enabled, List<RuleDto>? Rules = null);
+public record FlagEnvironmentState(string EnvironmentKey, bool Enabled, DateTime UpdatedAt, IReadOnlyList<RuleDto>? Rules = null);
 public record FlagResponse(Guid Id, Guid ProjectId, string Key, string Name, string? Description,
     DateTime CreatedAt, IReadOnlyList<FlagEnvironmentState> States);
 
@@ -74,6 +78,9 @@ public static class FlagEndpoints
         g.MapPut("/{flagKey}/environments/{envKey}", async (Guid orgId, Guid projectId, string flagKey, string envKey,
             SetFlagStateRequest req, AppDbContext db) =>
         {
+            if (req.Rules is not null && ValidateRules(req.Rules) is { Count: > 0 } ruleErrors)
+                return Results.ValidationProblem(ruleErrors);
+
             var flag = await Scoped(db, orgId, projectId).FirstOrDefaultAsync(f => f.Key == flagKey);
             var env = await db.Environments.FirstOrDefaultAsync(e => e.ProjectId == projectId && e.Key == envKey
                 && e.Project!.OrganizationId == orgId);
@@ -86,13 +93,54 @@ public static class FlagEndpoints
                 db.FlagStates.Add(state);
             }
             state.Enabled = req.Enabled;
+            if (req.Rules is not null) state.Rules = req.Rules.Select(ToRule).ToList();
             state.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
-            return Results.Ok(new FlagEnvironmentState(env.Key, state.Enabled, state.UpdatedAt));
+            return Results.Ok(new FlagEnvironmentState(env.Key, state.Enabled, state.UpdatedAt, (state.Rules ?? []).Select(ToDto).ToList()));
         });
 
         return project;
     }
+
+    private static Dictionary<string, string[]> ValidateRules(List<RuleDto> rules)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (rules.Count > 50) errors["rules"] = ["At most 50 rules."];
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var conds = rules[i].Conditions;
+            if (conds is not { Count: > 0 and <= 20 })
+            {
+                errors[$"rules[{i}]"] = ["A rule needs 1 to 20 conditions."];
+                continue;
+            }
+            for (var j = 0; j < conds.Count; j++)
+            {
+                var c = conds[j];
+                var key = $"rules[{i}].conditions[{j}]";
+                if (c.Attribute is null || !FlagEvaluator.SupportedAttributes.Contains(c.Attribute))
+                    errors[key] = [$"Attribute must be one of: {string.Join(", ", FlagEvaluator.SupportedAttributes.Order())}."];
+                else if (!Enum.IsDefined(c.Operator))
+                    errors[key] = ["Unknown operator."];
+                else if (c.Values is not { Count: > 0 and <= 100 } || c.Values.Any(string.IsNullOrWhiteSpace))
+                    errors[key] = ["Values must contain 1 to 100 non-empty strings."];
+            }
+        }
+        return errors;
+    }
+
+    private static TargetingRule ToRule(RuleDto r) => new()
+    {
+        Conditions = r.Conditions.Select(c => new Condition
+        {
+            Attribute = c.Attribute.ToLowerInvariant(),
+            Operator = c.Operator,
+            Values = c.Values.Select(v => v.Trim()).ToList(),
+        }).ToList(),
+    };
+
+    private static RuleDto ToDto(TargetingRule r) =>
+        new(r.Conditions.Select(c => new ConditionDto(c.Attribute, c.Operator, c.Values)).ToList());
 
     // Every flag query goes through here so it can never cross the tenant boundary.
     private static IQueryable<Flag> Scoped(AppDbContext db, Guid orgId, Guid projectId) =>
@@ -101,6 +149,6 @@ public static class FlagEndpoints
 
     private static FlagResponse ToResponse(Flag f) => new(f.Id, f.ProjectId, f.Key, f.Name, f.Description, f.CreatedAt,
         f.States.Where(s => s.Environment != null)
-            .Select(s => new FlagEnvironmentState(s.Environment!.Key, s.Enabled, s.UpdatedAt))
+            .Select(s => new FlagEnvironmentState(s.Environment!.Key, s.Enabled, s.UpdatedAt, (s.Rules ?? []).Select(ToDto).ToList()))
             .OrderBy(s => s.EnvironmentKey).ToList());
 }

@@ -192,9 +192,62 @@ namespace FeatureFlags.Api.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.OwnsMany("FeatureFlags.Core.Evaluation.TargetingRule", "Rules", b1 =>
+                        {
+                            b1.Property<Guid>("FlagStateFlagId");
+
+                            b1.Property<Guid>("FlagStateEnvironmentId");
+
+                            b1.Property<int>("__synthesizedOrdinal")
+                                .ValueGeneratedOnAdd();
+
+                            b1.HasKey("FlagStateFlagId", "FlagStateEnvironmentId", "__synthesizedOrdinal");
+
+                            b1.ToTable("FlagStates");
+
+                            b1
+                                .ToJson("Rules")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("FlagStateFlagId", "FlagStateEnvironmentId");
+
+                            b1.OwnsMany("FeatureFlags.Core.Evaluation.Condition", "Conditions", b2 =>
+                                {
+                                    b2.Property<Guid>("TargetingRuleFlagStateFlagId");
+
+                                    b2.Property<Guid>("TargetingRuleFlagStateEnvironmentId");
+
+                                    b2.Property<int>("TargetingRule__synthesizedOrdinal");
+
+                                    b2.Property<int>("__synthesizedOrdinal")
+                                        .ValueGeneratedOnAdd();
+
+                                    b2.Property<string>("Attribute")
+                                        .IsRequired();
+
+                                    b2.Property<string>("Operator")
+                                        .IsRequired();
+
+                                    b2.PrimitiveCollection<string>("Values")
+                                        .IsRequired();
+
+                                    b2.HasKey("TargetingRuleFlagStateFlagId", "TargetingRuleFlagStateEnvironmentId", "TargetingRule__synthesizedOrdinal", "__synthesizedOrdinal");
+
+                                    b2.ToTable("FlagStates");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("TargetingRuleFlagStateFlagId", "TargetingRuleFlagStateEnvironmentId", "TargetingRule__synthesizedOrdinal");
+                                });
+
+                            b1.Navigation("Conditions");
+                        });
+
                     b.Navigation("Environment");
 
                     b.Navigation("Flag");
+
+                    b.Navigation("Rules");
                 });
 
             modelBuilder.Entity("FeatureFlags.Core.Entities.Project", b =>

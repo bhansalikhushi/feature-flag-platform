@@ -16,6 +16,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapGroup("/v1/organizations").MapOrganizations();
+app.MapGroup("/v1/flags").MapEvaluation();
 
 app.Run();
 

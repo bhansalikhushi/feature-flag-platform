@@ -48,6 +48,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FlagState>(e =>
         {
             e.HasKey(x => new { x.FlagId, x.EnvironmentId });
+            e.OwnsMany(x => x.Rules, r =>
+            {
+                r.ToJson();
+                r.OwnsMany(x => x.Conditions, c => c.Property(x => x.Operator).HasConversion<string>());
+            });
             e.HasOne(x => x.Flag).WithMany(f => f.States).HasForeignKey(x => x.FlagId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Environment).WithMany().HasForeignKey(x => x.EnvironmentId).OnDelete(DeleteBehavior.Cascade);
         });
