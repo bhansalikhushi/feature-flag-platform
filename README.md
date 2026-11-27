@@ -77,6 +77,14 @@ The API listens on `http://localhost:8080` and applies database migrations at st
 scripts/smoke-test.sh
 ```
 
+### In the browser
+
+Open `http://localhost:8080` for an interactive page (Swagger UI) listing every endpoint.
+
+1. Expand `POST /v1/auth/register`, press **Try it out**, fill in the body (the password needs 12 characters or more) and press **Execute**.
+2. Copy `token` from the response, press **Authorize** at the top and paste it under **Bearer**. Keep the `organizationId` too; other calls ask for it.
+3. To evaluate a flag, create an API key and paste it under **ApiKey**.
+
 ### Walkthrough
 
 ```bash
@@ -155,6 +163,7 @@ Standard ASP.NET Core configuration; as environment variables, replace `:` with 
 | `ConnectionStrings:Redis` | Redis | required (the server may be down) |
 | `Jwt:SigningKey` | Token signing, at least 32 bytes | required |
 | `Database:MigrateOnStartup` | Apply migrations when starting | `false` |
+| `ApiDocs:Enabled` | Serve the interactive API page and OpenAPI document | on in Development only |
 | `RateLimits:AuthPerMinute` | Login and registration, per IP | 10 |
 | `RateLimits:ManagementPerMinute` | Management calls, per user | 300 |
 | `RateLimits:EvaluationPerSecond`, `RateLimits:EvaluationBurst` | Evaluation, per API key | 100, 200 |

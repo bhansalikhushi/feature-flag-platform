@@ -87,3 +87,8 @@
 - **No TLS in the container.** Terminate HTTPS at a proxy or load balancer in any real deployment.
 - **CI treats warnings as errors,** including NuGet advisories, so a newly published vulnerability can turn the build red without a code change.
 - **CI also starts the Compose stack** and runs `scripts/smoke-test.sh` against it.
+
+## Interactive API page
+
+- **Swagger UI, served from the app's own assets,** over the built-in OpenAPI document. Tokens typed into it are sent only to this API.
+- **Off unless in Development or `ApiDocs:Enabled`.** Compose turns it on because its ports are bound to localhost.

@@ -8,6 +8,7 @@ services:
       ConnectionStrings__Redis: redis:6379
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-local-development-only-signing-key-not-for-production}
       Database__MigrateOnStartup: "true"
+      ApiDocs__Enabled: "true"
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports:
       - "127.0.0.1:8080:8080"

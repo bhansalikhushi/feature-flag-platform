@@ -23,7 +23,7 @@ builder.AddAppAuth();
 builder.AddAppRateLimiting();
 builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
 builder.Services.AddProblemDetails();
-builder.Services.AddOpenApi();
+builder.AddApiDocs();
 
 var app = builder.Build();
 
@@ -34,10 +34,7 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
 }
 
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi().AllowAnonymous();
-}
+app.UseApiDocs();
 
 app.UseRequestLogging();
 app.UseExceptionHandler();
