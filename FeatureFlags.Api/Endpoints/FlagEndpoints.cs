@@ -1,3 +1,5 @@
+using FeatureFlags.Api.Auditing;
+using System.Security.Claims;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
@@ -27,7 +29,7 @@ public static class FlagEndpoints
     {
         var g = project.MapGroup("/flags");
 
-        g.MapPost("/", async (Guid orgId, Guid projectId, CreateFlagRequest req, AppDbContext db) =>
+        g.MapPost("/", async (Guid orgId, Guid projectId, CreateFlagRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
             var errors = new Dictionary<string, string[]>();
             if (!Validation.IsValidKey(req.Key)) errors["key"] = ["Key must be lowercase letters, digits and hyphens."];
@@ -39,6 +41,7 @@ public static class FlagEndpoints
 
             var flag = new Flag { ProjectId = projectId, Key = req.Key, Name = req.Name.Trim(), Description = req.Description };
             db.Flags.Add(flag);
+            db.Record(actor, orgId, "flag.created", flag.Id, flag.Key, after: new { flag.Name, flag.Description });
             try { await db.SaveChangesAsync(); }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -58,31 +61,37 @@ public static class FlagEndpoints
                 ? Results.Ok(ToResponse(f))
                 : Results.NotFound());
 
-        g.MapPut("/{flagKey}", async (Guid orgId, Guid projectId, string flagKey, UpdateFlagRequest req, AppDbContext db) =>
+        g.MapPut("/{flagKey}", async (Guid orgId, Guid projectId, string flagKey, UpdateFlagRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
             if (!Validation.IsValidName(req.Name))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["Name is required (max 200 chars)."] });
 
             var f = await Scoped(db, orgId, projectId).FirstOrDefaultAsync(x => x.Key == flagKey);
             if (f is null) return Results.NotFound();
+            db.Record(actor, orgId, "flag.updated", f.Id, f.Key,
+                new { f.Name, f.Description }, new { Name = req.Name.Trim(), req.Description });
             f.Name = req.Name.Trim();
             f.Description = req.Description;
             await db.SaveChangesAsync();
             return Results.Ok(ToResponse(f));
         }).RequireAuthorization(Policies.Editor);
 
-        g.MapDelete("/{flagKey}", async (Guid orgId, Guid projectId, string flagKey, AppDbContext db, EvaluationCache cache) =>
+        g.MapDelete("/{flagKey}", async (Guid orgId, Guid projectId, string flagKey, AppDbContext db, EvaluationCache cache,
+            ClaimsPrincipal actor) =>
         {
-            var deleted = await db.Flags
-                .Where(f => f.Key == flagKey && f.ProjectId == projectId && f.Project!.OrganizationId == orgId)
-                .ExecuteDeleteAsync();
-            if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
-            return deleted == 0 ? Results.NotFound() : Results.NoContent();
+            var f = await db.Flags
+                .FirstOrDefaultAsync(x => x.Key == flagKey && x.ProjectId == projectId && x.Project!.OrganizationId == orgId);
+            if (f is null) return Results.NotFound();
+            db.Flags.Remove(f);
+            db.Record(actor, orgId, "flag.deleted", f.Id, f.Key, before: new { f.Name, f.Description });
+            await db.SaveChangesAsync();
+            await cache.InvalidateOrganizationAsync(orgId);
+            return Results.NoContent();
         }).RequireAuthorization(Policies.Admin);
 
         // Turn a flag on or off in one environment. A missing state row means "off".
         g.MapPut("/{flagKey}/environments/{envKey}", async (Guid orgId, Guid projectId, string flagKey, string envKey,
-            SetFlagStateRequest req, AppDbContext db, EvaluationCache cache) =>
+            SetFlagStateRequest req, AppDbContext db, EvaluationCache cache, ClaimsPrincipal actor) =>
         {
             if (req.Rules is not null && ValidateRules(req.Rules) is { Count: > 0 } ruleErrors)
                 return Results.ValidationProblem(ruleErrors);
@@ -100,10 +109,13 @@ public static class FlagEndpoints
                 state = new FlagState { FlagId = flag.Id, EnvironmentId = env.Id };
                 db.FlagStates.Add(state);
             }
+            // A missing row behaves as off at 100%, which is what a new FlagState holds.
+            var before = Snapshot(state);
             state.Enabled = req.Enabled;
             if (req.Rules is not null) state.Rules = req.Rules.Select(ToRule).ToList();
             if (req.RolloutPercentage is { } percentage) state.RolloutPercentage = percentage;
             state.UpdatedAt = DateTime.UtcNow;
+            db.Record(actor, orgId, "flag.state_changed", flag.Id, flag.Key, before, Snapshot(state), env.Key);
             await db.SaveChangesAsync();
             await cache.InvalidateOrganizationAsync(orgId);
             return Results.Ok(new FlagEnvironmentState(env.Key, state.Enabled, state.UpdatedAt, (state.Rules ?? []).Select(ToDto).ToList(),
@@ -112,6 +124,9 @@ public static class FlagEndpoints
 
         return project;
     }
+
+    private static object Snapshot(FlagState s) =>
+        new { s.Enabled, Rules = (s.Rules ?? []).Select(ToDto).ToList(), s.RolloutPercentage };
 
     private static Dictionary<string, string[]> ValidateRules(List<RuleDto> rules)
     {

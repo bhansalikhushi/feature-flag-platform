@@ -1,3 +1,5 @@
+using FeatureFlags.Api.Auditing;
+using System.Security.Claims;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Entities;
@@ -32,6 +34,7 @@ public static class AuthEndpoints
             user.PasswordHash = hasher.HashPassword(user, req.Password);
             db.Organizations.Add(org);
             db.Users.Add(user);
+            db.Record(user.Id, user.Email, org.Id, "organization.created", org.Id, org.Name, after: new { org.Name });
             try { await db.SaveChangesAsync(); }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {

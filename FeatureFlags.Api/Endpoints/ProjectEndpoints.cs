@@ -1,3 +1,5 @@
+using FeatureFlags.Api.Auditing;
+using System.Security.Claims;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
@@ -17,7 +19,7 @@ public static class ProjectEndpoints
     {
         var g = org.MapGroup("/projects");
 
-        g.MapPost("/", async (Guid orgId, CreateProjectRequest req, AppDbContext db) =>
+        g.MapPost("/", async (Guid orgId, CreateProjectRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
             var errors = new Dictionary<string, string[]>();
             if (!Validation.IsValidKey(req.Key)) errors["key"] = ["Key must be lowercase letters, digits and hyphens."];
@@ -28,6 +30,7 @@ public static class ProjectEndpoints
 
             var project = new Project { OrganizationId = orgId, Key = req.Key, Name = req.Name.Trim() };
             db.Projects.Add(project);
+            db.Record(actor, orgId, "project.created", project.Id, project.Key, after: new { project.Name });
             try { await db.SaveChangesAsync(); }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -45,23 +48,28 @@ public static class ProjectEndpoints
                 ? Results.Ok(ToResponse(p))
                 : Results.NotFound());
 
-        g.MapPut("/{projectId:guid}", async (Guid orgId, Guid projectId, UpdateProjectRequest req, AppDbContext db) =>
+        g.MapPut("/{projectId:guid}", async (Guid orgId, Guid projectId, UpdateProjectRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
             if (!Validation.IsValidName(req.Name))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["Name is required (max 200 chars)."] });
 
             var p = await db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.OrganizationId == orgId);
             if (p is null) return Results.NotFound();
+            db.Record(actor, orgId, "project.updated", p.Id, p.Key, new { p.Name }, new { Name = req.Name.Trim() });
             p.Name = req.Name.Trim();
             await db.SaveChangesAsync();
             return Results.Ok(ToResponse(p));
         }).RequireAuthorization(Policies.Editor);
 
-        g.MapDelete("/{projectId:guid}", async (Guid orgId, Guid projectId, AppDbContext db, EvaluationCache cache) =>
+        g.MapDelete("/{projectId:guid}", async (Guid orgId, Guid projectId, AppDbContext db, EvaluationCache cache, ClaimsPrincipal actor) =>
         {
-            var deleted = await db.Projects.Where(p => p.Id == projectId && p.OrganizationId == orgId).ExecuteDeleteAsync();
-            if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
-            return deleted == 0 ? Results.NotFound() : Results.NoContent();
+            var p = await db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.OrganizationId == orgId);
+            if (p is null) return Results.NotFound();
+            db.Projects.Remove(p);
+            db.Record(actor, orgId, "project.deleted", p.Id, p.Key, before: new { p.Name });
+            await db.SaveChangesAsync();
+            await cache.InvalidateOrganizationAsync(orgId);
+            return Results.NoContent();
         }).RequireAuthorization(Policies.Admin);
 
         // Resources owned by a project.

@@ -1,3 +1,5 @@
+using FeatureFlags.Api.Auditing;
+using System.Security.Claims;
 using System.Text.Json.Serialization;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Data;
@@ -22,7 +24,8 @@ public static class UserEndpoints
             await db.Users.AsNoTracking().Where(u => u.OrganizationId == orgId).OrderBy(u => u.Email)
                 .Select(u => new UserResponse(u.Id, u.Email, u.Role, u.CreatedAt)).ToListAsync());
 
-        g.MapPost("/", async (Guid orgId, CreateUserRequest req, AppDbContext db, IPasswordHasher<User> hasher) =>
+        g.MapPost("/", async (Guid orgId, CreateUserRequest req, AppDbContext db, IPasswordHasher<User> hasher,
+            ClaimsPrincipal actor) =>
         {
             var errors = Validation.Credentials(req.Email, req.Password);
             if (!Enum.IsDefined(req.Role)) errors["role"] = ["Unknown role."];
@@ -31,6 +34,7 @@ public static class UserEndpoints
             var user = new User { OrganizationId = orgId, Email = Validation.NormalizeEmail(req.Email), Role = req.Role };
             user.PasswordHash = hasher.HashPassword(user, req.Password);
             db.Users.Add(user);
+            db.Record(actor, orgId, "user.created", user.Id, user.Email, after: new { Role = user.Role.ToString() });
             try { await db.SaveChangesAsync(); }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -39,7 +43,7 @@ public static class UserEndpoints
             return Results.Created($"/v1/organizations/{orgId}/users/{user.Id}", ToResponse(user));
         });
 
-        g.MapPut("/{userId:guid}", async (Guid orgId, Guid userId, ChangeRoleRequest req, AppDbContext db) =>
+        g.MapPut("/{userId:guid}", async (Guid orgId, Guid userId, ChangeRoleRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
             if (!Enum.IsDefined(req.Role))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["role"] = ["Unknown role."] });
@@ -49,13 +53,15 @@ public static class UserEndpoints
             if (user is null) return Results.NotFound();
             if (req.Role != Role.Admin && await IsLastAdmin(db, user)) return LastAdmin();
 
+            db.Record(actor, orgId, "user.role_changed", user.Id, user.Email,
+                new { Role = user.Role.ToString() }, new { Role = req.Role.ToString() });
             user.Role = req.Role;
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Results.Ok(ToResponse(user));
         });
 
-        g.MapDelete("/{userId:guid}", async (Guid orgId, Guid userId, AppDbContext db) =>
+        g.MapDelete("/{userId:guid}", async (Guid orgId, Guid userId, AppDbContext db, ClaimsPrincipal actor) =>
         {
             await using var tx = await LockOrganization(db, orgId);
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.OrganizationId == orgId);
@@ -63,6 +69,7 @@ public static class UserEndpoints
             if (await IsLastAdmin(db, user)) return LastAdmin();
 
             db.Users.Remove(user);
+            db.Record(actor, orgId, "user.deleted", user.Id, user.Email, before: new { Role = user.Role.ToString() });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Results.NoContent();

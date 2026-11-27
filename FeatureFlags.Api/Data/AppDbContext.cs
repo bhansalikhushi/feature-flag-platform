@@ -6,6 +6,7 @@ namespace FeatureFlags.Api.Data;
 
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Organization> Organizations => Set<Organization>();
@@ -27,6 +28,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
             e.HasIndex(x => x.Email).IsUnique();
             e.HasOne(x => x.Organization).WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<AuditEntry>(e =>
+        {
+            e.Property(x => x.Before).HasColumnType("jsonb");
+            e.Property(x => x.After).HasColumnType("jsonb");
+            e.HasIndex(x => new { x.OrganizationId, x.CreatedAt });
+            e.HasIndex(x => new { x.OrganizationId, x.EntityId, x.CreatedAt });
         });
 
         b.Entity<ApiKey>(e =>
@@ -67,6 +76,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<FlagState>(e =>
         {
             e.HasKey(x => new { x.FlagId, x.EnvironmentId });
+            // PostgreSQL's xmin: a concurrent write makes the save fail, so the audit "before" is never stale.
+            e.Property<uint>("Version").IsRowVersion();
             e.OwnsMany(x => x.Rules, r =>
             {
                 r.ToJson();

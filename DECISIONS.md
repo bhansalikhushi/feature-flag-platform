@@ -54,3 +54,12 @@
 - **Key lookups are cached,** otherwise every evaluation would still hit the database. Revoking invalidates the organization; if that invalidation is lost, a revoked key works for up to 60 s.
 - **Version tokens expire after an hour,** because the organization id in a made-up key would otherwise leave a permanent Redis entry.
 - **Revoked keys are kept** as a record.
+
+## Day 4: Audit log and history
+
+- **Entries are written in the same `SaveChanges` as the change,** so there are no changes without a record and no records of changes that failed.
+- **One table serves both** the organization audit log (Admin) and per-flag history (any role).
+- **No foreign keys.** Entries keep the actor's email and the entity's name at the time, and survive deletion of either. After an organization is deleted its entries remain in the database but no one can read them through the API.
+- **Cascaded deletes get one entry** for the thing deleted, not one per child. Deleting an environment doesn't appear in each flag's history.
+- **Optimistic concurrency on flag state** (`xmin`): racing writes get a 409 instead of silently overwriting each other and logging a stale "before". Other entities are still last-writer-wins.
+- **No password or key hashes** go into snapshots. There is no retention limit yet.

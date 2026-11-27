@@ -14,6 +14,8 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp => RedisConnection.Conn
         ?? throw new InvalidOperationException("ConnectionStrings:Redis is not configured.")));
 builder.Services.AddSingleton<EvaluationCache>();
 builder.AddAppAuth();
+builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
+builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
@@ -23,6 +25,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi().AllowAnonymous();
 }
 
+app.UseExceptionHandler();
 app.UseAuthentication();
 app.UseAuthorization();
 

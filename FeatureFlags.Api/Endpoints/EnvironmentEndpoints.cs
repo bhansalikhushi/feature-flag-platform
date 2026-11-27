@@ -1,3 +1,5 @@
+using FeatureFlags.Api.Auditing;
+using System.Security.Claims;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
@@ -16,7 +18,7 @@ public static class EnvironmentEndpoints
     {
         var g = project.MapGroup("/environments");
 
-        g.MapPost("/", async (Guid orgId, Guid projectId, CreateEnvironmentRequest req, AppDbContext db) =>
+        g.MapPost("/", async (Guid orgId, Guid projectId, CreateEnvironmentRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
             var errors = new Dictionary<string, string[]>();
             if (!Validation.IsValidKey(req.Key)) errors["key"] = ["Key must be lowercase letters, digits and hyphens."];
@@ -27,6 +29,7 @@ public static class EnvironmentEndpoints
 
             var env = new Environment { ProjectId = projectId, Key = req.Key, Name = req.Name.Trim() };
             db.Environments.Add(env);
+            db.Record(actor, orgId, "environment.created", env.Id, env.Key, after: new { env.Name });
             try { await db.SaveChangesAsync(); }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -40,13 +43,17 @@ public static class EnvironmentEndpoints
                 .Where(e => e.ProjectId == projectId && e.Project!.OrganizationId == orgId)
                 .OrderBy(e => e.Key).Select(e => ToResponse(e)).ToListAsync());
 
-        g.MapDelete("/{envId:guid}", async (Guid orgId, Guid projectId, Guid envId, AppDbContext db, EvaluationCache cache) =>
+        g.MapDelete("/{envId:guid}", async (Guid orgId, Guid projectId, Guid envId, AppDbContext db, EvaluationCache cache,
+            ClaimsPrincipal actor) =>
         {
-            var deleted = await db.Environments
-                .Where(e => e.Id == envId && e.ProjectId == projectId && e.Project!.OrganizationId == orgId)
-                .ExecuteDeleteAsync();
-            if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
-            return deleted == 0 ? Results.NotFound() : Results.NoContent();
+            var env = await db.Environments
+                .FirstOrDefaultAsync(e => e.Id == envId && e.ProjectId == projectId && e.Project!.OrganizationId == orgId);
+            if (env is null) return Results.NotFound();
+            db.Environments.Remove(env);
+            db.Record(actor, orgId, "environment.deleted", env.Id, env.Key, before: new { env.Name });
+            await db.SaveChangesAsync();
+            await cache.InvalidateOrganizationAsync(orgId);
+            return Results.NoContent();
         }).RequireAuthorization(Policies.Admin);
 
         return project;

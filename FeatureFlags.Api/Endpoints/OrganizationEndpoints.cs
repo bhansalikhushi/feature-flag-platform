@@ -1,3 +1,5 @@
+using FeatureFlags.Api.Auditing;
+using System.Security.Claims;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
@@ -21,27 +23,33 @@ public static class OrganizationEndpoints
                 ? Results.Ok(ToResponse(found))
                 : Results.NotFound());
 
-        org.MapPut("/", async (Guid orgId, UpdateOrganizationRequest req, AppDbContext db) =>
+        org.MapPut("/", async (Guid orgId, UpdateOrganizationRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
             if (!Validation.IsValidName(req.Name))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["Name is required (max 200 chars)."] });
 
             var org = await db.Organizations.FirstOrDefaultAsync(o => o.Id == orgId);
             if (org is null) return Results.NotFound();
+            db.Record(actor, orgId, "organization.updated", orgId, req.Name.Trim(), new { org.Name }, new { Name = req.Name.Trim() });
             org.Name = req.Name.Trim();
             await db.SaveChangesAsync();
             return Results.Ok(ToResponse(org));
         }).RequireAuthorization(Policies.Admin);
 
-        org.MapDelete("/", async (Guid orgId, AppDbContext db, EvaluationCache cache) =>
+        org.MapDelete("/", async (Guid orgId, AppDbContext db, EvaluationCache cache, ClaimsPrincipal actor) =>
         {
-            var deleted = await db.Organizations.Where(o => o.Id == orgId).ExecuteDeleteAsync();
-            if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
-            return deleted == 0 ? Results.NotFound() : Results.NoContent();
+            var found = await db.Organizations.FirstOrDefaultAsync(o => o.Id == orgId);
+            if (found is null) return Results.NotFound();
+            db.Organizations.Remove(found);
+            db.Record(actor, orgId, "organization.deleted", orgId, found.Name, before: new { found.Name });
+            await db.SaveChangesAsync();
+            await cache.InvalidateOrganizationAsync(orgId);
+            return Results.NoContent();
         }).RequireAuthorization(Policies.Admin);
 
         // Everything below is scoped to one organization (the tenant boundary).
         org.MapUsers();
+        org.MapAudit();
         org.MapProjects();
 
         return g;
