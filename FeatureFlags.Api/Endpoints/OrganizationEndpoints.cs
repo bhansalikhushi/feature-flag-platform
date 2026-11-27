@@ -1,3 +1,4 @@
+using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Entities;
@@ -5,33 +6,22 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FeatureFlags.Api.Endpoints;
 
-public record CreateOrganizationRequest(string Name);
+public record UpdateOrganizationRequest(string Name);
 public record OrganizationResponse(Guid Id, string Name, DateTime CreatedAt);
 
 public static class OrganizationEndpoints
 {
     public static RouteGroupBuilder MapOrganizations(this RouteGroupBuilder g)
     {
-        g.MapPost("/", async (CreateOrganizationRequest req, AppDbContext db) =>
-        {
-            if (!Validation.IsValidName(req.Name))
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["Name is required (max 200 chars)."] });
+        // Organizations are created by registering (see AuthEndpoints); there is no cross-tenant list.
+        var org = g.MapGroup("/{orgId:guid}").RequireAuthorization(Policies.Viewer).RequireOwnOrganization();
 
-            var org = new Organization { Name = req.Name.Trim() };
-            db.Organizations.Add(org);
-            await db.SaveChangesAsync();
-            return Results.Created($"/v1/organizations/{org.Id}", ToResponse(org));
-        });
-
-        g.MapGet("/", async (AppDbContext db) =>
-            await db.Organizations.AsNoTracking().OrderBy(o => o.CreatedAt).Select(o => ToResponse(o)).ToListAsync());
-
-        g.MapGet("/{orgId:guid}", async (Guid orgId, AppDbContext db) =>
-            await db.Organizations.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orgId) is { } org
-                ? Results.Ok(ToResponse(org))
+        org.MapGet("/", async (Guid orgId, AppDbContext db) =>
+            await db.Organizations.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orgId) is { } found
+                ? Results.Ok(ToResponse(found))
                 : Results.NotFound());
 
-        g.MapPut("/{orgId:guid}", async (Guid orgId, CreateOrganizationRequest req, AppDbContext db) =>
+        org.MapPut("/", async (Guid orgId, UpdateOrganizationRequest req, AppDbContext db) =>
         {
             if (!Validation.IsValidName(req.Name))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["Name is required (max 200 chars)."] });
@@ -41,17 +31,17 @@ public static class OrganizationEndpoints
             org.Name = req.Name.Trim();
             await db.SaveChangesAsync();
             return Results.Ok(ToResponse(org));
-        });
+        }).RequireAuthorization(Policies.Admin);
 
-        g.MapDelete("/{orgId:guid}", async (Guid orgId, AppDbContext db, EvaluationCache cache) =>
+        org.MapDelete("/", async (Guid orgId, AppDbContext db, EvaluationCache cache) =>
         {
             var deleted = await db.Organizations.Where(o => o.Id == orgId).ExecuteDeleteAsync();
             if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
-        });
+        }).RequireAuthorization(Policies.Admin);
 
         // Everything below is scoped to one organization (the tenant boundary).
-        var org = g.MapGroup("/{orgId:guid}");
+        org.MapUsers();
         org.MapProjects();
 
         return g;

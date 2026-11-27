@@ -1,3 +1,4 @@
+using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Api.Endpoints;
@@ -12,17 +13,23 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp => RedisConnection.Conn
     sp.GetRequiredService<IConfiguration>().GetConnectionString("Redis")
         ?? throw new InvalidOperationException("ConnectionStrings:Redis is not configured.")));
 builder.Services.AddSingleton<EvaluationCache>();
+builder.AddAppAuth();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGroup("/v1/auth").MapAuth();
 app.MapGroup("/v1/organizations").MapOrganizations();
-app.MapGroup("/v1/flags").MapEvaluation();
+// Open until API keys land.
+app.MapGroup("/v1/flags").MapEvaluation().AllowAnonymous();
 
 app.Run();
 

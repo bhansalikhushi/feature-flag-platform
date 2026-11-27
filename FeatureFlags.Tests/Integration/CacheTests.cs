@@ -35,7 +35,7 @@ public class CacheTests(ApiFixture api)
     /// <summary>An enabled flag targeting US users.</summary>
     private async Task<Seeded> Seed()
     {
-        var org = await Post<OrganizationResponse>("/v1/organizations", new CreateOrganizationRequest("Cache Co"));
+        var org = await api.RegisterAsync(_client, "Cache Co");
         var project = await Post<ProjectResponse>($"/v1/organizations/{org.Id}/projects", new CreateProjectRequest("web", "Web"));
         var url = $"/v1/organizations/{org.Id}/projects/{project.Id}";
         var env = await Post<EnvironmentResponse>($"{url}/environments", new CreateEnvironmentRequest("prod", "Production"));
@@ -113,6 +113,7 @@ public class CacheTests(ApiFixture api)
         using var app = api.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
             services.AddSingleton<IConnectionMultiplexer>(dead)));
         var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = _client.DefaultRequestHeaders.Authorization;
 
         Assert.True((await Evaluate(s, client)).Value); // warm up the new server before timing
         var timer = Stopwatch.StartNew();

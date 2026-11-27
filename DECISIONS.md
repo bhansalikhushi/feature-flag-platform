@@ -34,3 +34,14 @@
 - **Known staleness window:** if the database commits but invalidating fails (or the process dies in between), old config can be served until the 60 s TTL expires. This matters for a kill switch; closing it would need an outbox or retry.
 - **Not-found is not cached,** so newly created flags need no invalidation. Requests for unknown keys always reach the database (rate limiting arrives on Day 4).
 - **Renaming a flag doesn't invalidate:** names and descriptions aren't part of evaluation.
+
+## Day 4: Authentication and roles
+
+- **Registering creates an organization and its first admin.** The anonymous `POST /v1/organizations` and the list of all organizations are gone. Organizations created before this have no users and are unreachable.
+- **Three ordered roles.** Viewer reads; Editor also creates and changes projects, environments and flags; Admin also deletes, renames the organization and manages users and keys. A user belongs to one organization.
+- **Admins add users with an initial password.** There are no email invitations, password changes or resets yet.
+- **JWTs last one hour and carry only user and organization ids.** The role is read from the database on each request, so demotion and removal apply immediately. That costs one query per management request, which is low volume.
+- **Secure by default:** a fallback policy requires a signed-in user on any endpoint that doesn't say otherwise.
+- **Another organization's id returns 404,** not 403, so ids can't be probed.
+- **Passwords use ASP.NET Core's `PasswordHasher`** (salted PBKDF2). Login returns the same 401 for unknown email and wrong password. Registration does reveal whether an email is taken.
+- **The signing key must be configured** (32+ bytes) or the app won't start. The one in `appsettings.Development.json` is for local use only.

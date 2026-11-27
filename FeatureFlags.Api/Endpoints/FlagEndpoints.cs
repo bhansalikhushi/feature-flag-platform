@@ -1,3 +1,4 @@
+using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Entities;
@@ -44,7 +45,7 @@ public static class FlagEndpoints
                 return Results.Conflict(new { error = $"Flag key '{req.Key}' already exists in this project." });
             }
             return Results.Created($"/v1/organizations/{orgId}/projects/{projectId}/flags/{flag.Key}", ToResponse(flag));
-        });
+        }).RequireAuthorization(Policies.Editor);
 
         g.MapGet("/", async (Guid orgId, Guid projectId, AppDbContext db) =>
         {
@@ -68,7 +69,7 @@ public static class FlagEndpoints
             f.Description = req.Description;
             await db.SaveChangesAsync();
             return Results.Ok(ToResponse(f));
-        });
+        }).RequireAuthorization(Policies.Editor);
 
         g.MapDelete("/{flagKey}", async (Guid orgId, Guid projectId, string flagKey, AppDbContext db, EvaluationCache cache) =>
         {
@@ -77,7 +78,7 @@ public static class FlagEndpoints
                 .ExecuteDeleteAsync();
             if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
-        });
+        }).RequireAuthorization(Policies.Admin);
 
         // Turn a flag on or off in one environment. A missing state row means "off".
         g.MapPut("/{flagKey}/environments/{envKey}", async (Guid orgId, Guid projectId, string flagKey, string envKey,
@@ -107,7 +108,7 @@ public static class FlagEndpoints
             await cache.InvalidateOrganizationAsync(orgId);
             return Results.Ok(new FlagEnvironmentState(env.Key, state.Enabled, state.UpdatedAt, (state.Rules ?? []).Select(ToDto).ToList(),
                 state.RolloutPercentage));
-        });
+        }).RequireAuthorization(Policies.Editor);
 
         return project;
     }

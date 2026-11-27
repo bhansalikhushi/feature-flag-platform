@@ -12,8 +12,7 @@ public class EvaluationTests(ApiFixture api)
 
     private async Task<(Guid org, string baseUrl)> Setup(string flagKey = "new-ui")
     {
-        var org = (await (await _client.PostAsJsonAsync("/v1/organizations", new CreateOrganizationRequest("Eval Co")))
-            .Content.ReadFromJsonAsync<OrganizationResponse>())!;
+        var org = await api.RegisterAsync(_client, "Eval Co");
         var baseUrl = $"/v1/organizations/{org.Id}/projects";
         var proj = await _client.PostAsJsonAsync(baseUrl, new CreateProjectRequest("web", "Web"));
         proj.EnsureSuccessStatusCode();

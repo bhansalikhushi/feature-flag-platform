@@ -1,4 +1,7 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using FeatureFlags.Api.Data;
+using FeatureFlags.Api.Endpoints;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
@@ -18,10 +21,25 @@ public class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     public async Task InitializeAsync()
     {
         await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync());
+        UseSetting("Jwt:SigningKey", "integration-test-signing-key-0123456789");
         UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString());
         UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
         using var scope = Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+    }
+
+    public const string Password = "correct-horse-battery";
+
+    public static string NewEmail() => $"user-{Guid.NewGuid():N}@example.com";
+
+    /// <summary>Registers a new organization and signs the client in as its admin.</summary>
+    public async Task<OrganizationResponse> RegisterAsync(HttpClient client, string name = "Acme")
+    {
+        var res = await client.PostAsJsonAsync("/v1/auth/register", new RegisterRequest(name, NewEmail(), Password));
+        res.EnsureSuccessStatusCode();
+        var token = (await res.Content.ReadFromJsonAsync<TokenResponse>())!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        return (await client.GetFromJsonAsync<OrganizationResponse>($"/v1/organizations/{token.OrganizationId}"))!;
     }
 
     public new async Task DisposeAsync()

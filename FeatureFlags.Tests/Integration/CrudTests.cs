@@ -10,12 +10,8 @@ public class CrudTests(ApiFixture api)
 {
     private readonly HttpClient _client = api.CreateClient();
 
-    private async Task<OrganizationResponse> CreateOrg(string name = "Acme")
-    {
-        var res = await _client.PostAsJsonAsync("/v1/organizations", new CreateOrganizationRequest(name));
-        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        return (await res.Content.ReadFromJsonAsync<OrganizationResponse>())!;
-    }
+    // Each registration signs the shared client in as that organization's admin.
+    private Task<OrganizationResponse> CreateOrg(string name = "Acme") => api.RegisterAsync(_client, name);
 
     private async Task<ProjectResponse> CreateProject(Guid orgId, string key = "web")
     {
@@ -35,7 +31,8 @@ public class CrudTests(ApiFixture api)
     [Fact]
     public async Task Organization_with_blank_name_is_rejected()
     {
-        var res = await _client.PostAsJsonAsync("/v1/organizations", new CreateOrganizationRequest("  "));
+        var res = await _client.PostAsJsonAsync("/v1/auth/register",
+            new RegisterRequest("  ", ApiFixture.NewEmail(), ApiFixture.Password));
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
     }
 
@@ -52,8 +49,8 @@ public class CrudTests(ApiFixture api)
     public async Task Same_project_key_is_allowed_in_different_orgs()
     {
         var a = await CreateOrg("A");
-        var b = await CreateOrg("B");
         await CreateProject(a.Id, "shared");
+        var b = await CreateOrg("B");
         await CreateProject(b.Id, "shared");
     }
 
@@ -105,12 +102,15 @@ public class CrudTests(ApiFixture api)
     public async Task One_organization_cannot_read_another_organizations_flags()
     {
         var owner = await CreateOrg("Owner");
-        var intruder = await CreateOrg("Intruder");
         var project = await CreateProject(owner.Id);
         await _client.PostAsJsonAsync($"/v1/organizations/{owner.Id}/projects/{project.Id}/flags",
             new CreateFlagRequest("secret", "Secret", null));
 
-        var res = await _client.GetAsync($"/v1/organizations/{intruder.Id}/projects/{project.Id}/flags/secret");
-        Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
+        var intruder = await CreateOrg("Intruder"); // the client is now signed in as the intruder
+        foreach (var orgId in new[] { owner.Id, intruder.Id })
+        {
+            var res = await _client.GetAsync($"/v1/organizations/{orgId}/projects/{project.Id}/flags/secret");
+            Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
+        }
     }
 }

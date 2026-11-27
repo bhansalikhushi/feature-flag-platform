@@ -159,6 +159,42 @@ namespace FeatureFlags.Api.Migrations
                     b.ToTable("Projects");
                 });
 
+            modelBuilder.Entity("FeatureFlags.Core.Entities.User", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId");
+
+                    b.ToTable("Users");
+                });
+
             modelBuilder.Entity("FeatureFlags.Core.Entities.Environment", b =>
                 {
                     b.HasOne("FeatureFlags.Core.Entities.Project", "Project")
@@ -257,6 +293,17 @@ namespace FeatureFlags.Api.Migrations
                 {
                     b.HasOne("FeatureFlags.Core.Entities.Organization", "Organization")
                         .WithMany("Projects")
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Organization");
+                });
+
+            modelBuilder.Entity("FeatureFlags.Core.Entities.User", b =>
+                {
+                    b.HasOne("FeatureFlags.Core.Entities.Organization", "Organization")
+                        .WithMany()
                         .HasForeignKey("OrganizationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

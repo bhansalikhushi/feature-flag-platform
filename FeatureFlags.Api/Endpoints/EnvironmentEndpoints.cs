@@ -1,3 +1,4 @@
+using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -32,7 +33,7 @@ public static class EnvironmentEndpoints
                 return Results.Conflict(new { error = $"Environment key '{req.Key}' already exists in this project." });
             }
             return Results.Created($"/v1/organizations/{orgId}/projects/{projectId}/environments/{env.Id}", ToResponse(env));
-        });
+        }).RequireAuthorization(Policies.Editor);
 
         g.MapGet("/", async (Guid orgId, Guid projectId, AppDbContext db) =>
             await db.Environments.AsNoTracking()
@@ -46,7 +47,7 @@ public static class EnvironmentEndpoints
                 .ExecuteDeleteAsync();
             if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
-        });
+        }).RequireAuthorization(Policies.Admin);
 
         return project;
     }

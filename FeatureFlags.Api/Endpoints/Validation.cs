@@ -13,4 +13,19 @@ public static partial class Validation
 
     public static bool IsValidName(string? name) =>
         !string.IsNullOrWhiteSpace(name) && name.Length <= 200;
+
+    public static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+
+    public static Dictionary<string, string[]> Credentials(string? email, string? password)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (email is null || email.Length > 320 || !EmailPattern().IsMatch(email.Trim()))
+            errors["email"] = ["A valid email is required."];
+        if (password is not { Length: >= 12 and <= 128 })
+            errors["password"] = ["Password must be 12 to 128 characters."];
+        return errors;
+    }
+
+    [GeneratedRegex(@"^[^@\s]+@[^@\s]+$")]
+    private static partial Regex EmailPattern();
 }

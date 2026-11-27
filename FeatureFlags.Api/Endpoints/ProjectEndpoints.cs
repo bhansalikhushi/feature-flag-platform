@@ -1,3 +1,4 @@
+using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Entities;
@@ -33,7 +34,7 @@ public static class ProjectEndpoints
                 return Results.Conflict(new { error = $"Project key '{req.Key}' already exists in this organization." });
             }
             return Results.Created($"/v1/organizations/{orgId}/projects/{project.Id}", ToResponse(project));
-        });
+        }).RequireAuthorization(Policies.Editor);
 
         g.MapGet("/", async (Guid orgId, AppDbContext db) =>
             await db.Projects.AsNoTracking().Where(p => p.OrganizationId == orgId)
@@ -54,14 +55,14 @@ public static class ProjectEndpoints
             p.Name = req.Name.Trim();
             await db.SaveChangesAsync();
             return Results.Ok(ToResponse(p));
-        });
+        }).RequireAuthorization(Policies.Editor);
 
         g.MapDelete("/{projectId:guid}", async (Guid orgId, Guid projectId, AppDbContext db, EvaluationCache cache) =>
         {
             var deleted = await db.Projects.Where(p => p.Id == projectId && p.OrganizationId == orgId).ExecuteDeleteAsync();
             if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
-        });
+        }).RequireAuthorization(Policies.Admin);
 
         // Resources owned by a project.
         var project = g.MapGroup("/{projectId:guid}");
