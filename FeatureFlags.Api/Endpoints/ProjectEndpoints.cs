@@ -68,6 +68,7 @@ public static class ProjectEndpoints
         var project = g.MapGroup("/{projectId:guid}");
         project.MapEnvironments();
         project.MapFlags();
+        project.MapApiKeys();
 
         return org;
     }

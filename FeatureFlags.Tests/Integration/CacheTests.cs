@@ -17,12 +17,12 @@ public class CacheTests(ApiFixture api)
 {
     private readonly HttpClient _client = api.CreateClient();
 
-    private record Seeded(Guid Org, Guid Project, Guid Environment)
+    private record Seeded(Guid Org, Guid Project, Guid Environment, HttpClient Eval)
     {
         public string OrgUrl => $"/v1/organizations/{Org}";
         public string ProjectUrl => $"{OrgUrl}/projects/{Project}";
         public string StateUrl => $"{ProjectUrl}/flags/beta/environments/prod";
-        public string EvalUrl => $"/v1/flags/evaluate?org={Org}&project=web&environment=prod&flag=beta&userId=u1&country=US";
+        public string EvalUrl => "/v1/flags/evaluate?flag=beta&userId=u1&country=US";
     }
 
     private async Task<T> Post<T>(string url, object body)
@@ -41,14 +41,15 @@ public class CacheTests(ApiFixture api)
         var env = await Post<EnvironmentResponse>($"{url}/environments", new CreateEnvironmentRequest("prod", "Production"));
         await Post<FlagResponse>($"{url}/flags", new CreateFlagRequest("beta", "Beta", null));
 
-        var seeded = new Seeded(org.Id, project.Id, env.Id);
+        var eval = await api.ApiKeyClientAsync(_client, $"{url}/environments/{env.Id}");
+        var seeded = new Seeded(org.Id, project.Id, env.Id, eval);
         List<RuleDto> rules = [new([new("country", ConditionOperator.In, ["US"])])];
         (await _client.PutAsJsonAsync(seeded.StateUrl, new SetFlagStateRequest(true, rules))).EnsureSuccessStatusCode();
         return seeded;
     }
 
-    private async Task<EvaluationResponse> Evaluate(Seeded s, HttpClient? client = null) =>
-        (await (client ?? _client).GetFromJsonAsync<EvaluationResponse>(s.EvalUrl))!;
+    private static async Task<EvaluationResponse> Evaluate(Seeded s, HttpClient? client = null) =>
+        (await (client ?? s.Eval).GetFromJsonAsync<EvaluationResponse>(s.EvalUrl))!;
 
     // Changes the database behind the API's back, so no invalidation happens.
     private async Task DisableDirectly(Seeded s)
@@ -93,6 +94,8 @@ public class CacheTests(ApiFixture api)
         var s = await Seed();
         Assert.True((await Evaluate(s)).Value);
 
+        // Deleting the flag leaves the key valid (404). Anything higher takes the key with it (401).
+        var expected = what == "flag" ? HttpStatusCode.NotFound : HttpStatusCode.Unauthorized;
         var url = what switch
         {
             "flag" => $"{s.ProjectUrl}/flags/beta",
@@ -101,7 +104,7 @@ public class CacheTests(ApiFixture api)
             _ => s.OrgUrl,
         };
         Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync(url)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync(s.EvalUrl)).StatusCode);
+        Assert.Equal(expected, (await s.Eval.GetAsync(s.EvalUrl)).StatusCode);
     }
 
     [Fact]
@@ -115,10 +118,12 @@ public class CacheTests(ApiFixture api)
         var client = app.CreateClient();
         client.DefaultRequestHeaders.Authorization = _client.DefaultRequestHeaders.Authorization;
 
-        Assert.True((await Evaluate(s, client)).Value); // warm up the new server before timing
+        var evalClient = app.CreateClient();
+        evalClient.DefaultRequestHeaders.Add("X-Api-Key", s.Eval.DefaultRequestHeaders.GetValues("X-Api-Key"));
+        Assert.True((await Evaluate(s, evalClient)).Value); // warm up the new server before timing
         var timer = Stopwatch.StartNew();
         (await client.PutAsJsonAsync(s.StateUrl, new SetFlagStateRequest(false))).EnsureSuccessStatusCode();
-        Assert.False((await Evaluate(s, client)).Value);
+        Assert.False((await Evaluate(s, evalClient)).Value);
         // Failing fast, not waiting out Redis's default 5 s timeout on each command.
         Assert.True(timer.Elapsed < TimeSpan.FromSeconds(4), $"Took {timer.Elapsed} with Redis down.");
     }

@@ -42,6 +42,17 @@ public class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         return (await client.GetFromJsonAsync<OrganizationResponse>($"/v1/organizations/{token.OrganizationId}"))!;
     }
 
+    /// <summary>A client that authenticates with a fresh API key for the given environment.</summary>
+    public async Task<HttpClient> ApiKeyClientAsync(HttpClient admin, string environmentUrl)
+    {
+        var res = await admin.PostAsJsonAsync($"{environmentUrl}/api-keys", new CreateApiKeyRequest("test"));
+        res.EnsureSuccessStatusCode();
+        var key = (await res.Content.ReadFromJsonAsync<CreatedApiKeyResponse>())!.Key;
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add("X-Api-Key", key);
+        return client;
+    }
+
     public new async Task DisposeAsync()
     {
         await base.DisposeAsync();

@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Evaluation;
@@ -11,20 +13,20 @@ public static class EvaluationEndpoints
 {
     public static RouteGroupBuilder MapEvaluation(this RouteGroupBuilder g)
     {
-        // GET /v1/flags/evaluate?org=<id>&project=web&environment=prod&flag=new-ui&userId=u1&country=US&plan=pro&role=admin
-        // The org/project/environment trio identifies the tenant until API keys arrive (Day 4).
-        g.MapGet("/evaluate", async (Guid? org, string? project, string? environment, string? flag,
-            string? userId, string? country, string? plan, string? role, AppDbContext db, EvaluationCache cache) =>
+        // GET /v1/flags/evaluate?flag=new-ui&userId=u1&country=US&plan=pro&role=admin  with X-Api-Key.
+        // The key decides the organization, project and environment.
+        g.MapGet("/evaluate", async (string? flag, string? userId, string? country, string? plan, string? role,
+            ClaimsPrincipal caller, AppDbContext db, EvaluationCache cache) =>
         {
-            var errors = new Dictionary<string, string[]>();
-            if (org is null) errors["org"] = ["org is required."];
-            if (string.IsNullOrWhiteSpace(project)) errors["project"] = ["project is required."];
-            if (string.IsNullOrWhiteSpace(environment)) errors["environment"] = ["environment is required."];
-            if (string.IsNullOrWhiteSpace(flag)) errors["flag"] = ["flag is required."];
-            if (errors.Count > 0) return Results.ValidationProblem(errors);
+            if (string.IsNullOrWhiteSpace(flag))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["flag"] = ["flag is required."] });
 
-            var config = await cache.GetOrLoadAsync(org!.Value, project!, environment!, flag!,
-                () => LoadConfig(db, org.Value, project!, environment!, flag!));
+            var org = Guid.Parse(caller.FindFirstValue(Claims.Organization)!);
+            var project = caller.FindFirstValue(ApiKeyHandler.ProjectClaim)!;
+            var environment = caller.FindFirstValue(ApiKeyHandler.EnvironmentClaim)!;
+
+            var config = await cache.GetOrLoadAsync(org, $"flag:{project}:{environment}:{flag}",
+                () => LoadConfig(db, org, project, environment, flag));
             if (config is null) return Results.NotFound();
 
             var attrs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -32,10 +34,10 @@ public static class EvaluationEndpoints
             if (plan is not null) attrs["plan"] = plan;
             if (role is not null) attrs["role"] = role;
 
-            var result = FlagEvaluator.Evaluate(flag!, config.Enabled, config.Rules, config.RolloutPercentage,
+            var result = FlagEvaluator.Evaluate(flag, config.Enabled, config.Rules, config.RolloutPercentage,
                 new EvaluationContext { UserId = userId, Attributes = attrs });
 
-            return Results.Ok(new EvaluationResponse(flag!, environment!, result.Value, result.Reason.ToString(), result.MatchedRuleIndex));
+            return Results.Ok(new EvaluationResponse(flag, environment, result.Value, result.Reason.ToString(), result.MatchedRuleIndex));
         });
 
         return g;

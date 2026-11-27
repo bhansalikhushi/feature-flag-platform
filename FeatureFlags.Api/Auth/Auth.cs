@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Entities;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -16,6 +17,8 @@ public static class Policies
     public const string Viewer = nameof(Role.Viewer);
     public const string Editor = nameof(Role.Editor);
     public const string Admin = nameof(Role.Admin);
+    /// <summary>API key holders only; a user's token can't evaluate.</summary>
+    public const string Evaluate = nameof(Evaluate);
 }
 
 public static class Claims
@@ -64,7 +67,15 @@ public static class AuthSetup
 
         builder.Services.AddSingleton(new TokenIssuer(signingKey));
         builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
-        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
+        // The header decides which scheme reads the request.
+        const string byHeader = "ByHeader";
+        var auth = builder.Services.AddAuthentication(byHeader)
+            .AddPolicyScheme(byHeader, null, o => o.ForwardDefaultSelector = http =>
+                http.Request.Headers.ContainsKey(ApiKeyHandler.Header)
+                    ? ApiKeyHandler.SchemeName
+                    : JwtBearerDefaults.AuthenticationScheme)
+            .AddScheme<AuthenticationSchemeOptions, ApiKeyHandler>(ApiKeyHandler.SchemeName, null);
+        auth.AddJwtBearer(o =>
         {
             o.MapInboundClaims = false;
             o.TokenValidationParameters = new TokenValidationParameters
@@ -84,7 +95,9 @@ public static class AuthSetup
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireRole(Policies.Viewer, Policies.Editor, Policies.Admin).Build())
             .AddPolicy(Policies.Viewer, p => p.RequireRole(Policies.Viewer, Policies.Editor, Policies.Admin))
             .AddPolicy(Policies.Editor, p => p.RequireRole(Policies.Editor, Policies.Admin))
-            .AddPolicy(Policies.Admin, p => p.RequireRole(Policies.Admin));
+            .AddPolicy(Policies.Admin, p => p.RequireRole(Policies.Admin))
+            .AddPolicy(Policies.Evaluate, p => p.AddAuthenticationSchemes(ApiKeyHandler.SchemeName)
+                .RequireClaim(ApiKeyHandler.KeyIdClaim));
     }
 
     // The role comes from the database, not the token, so demoting or removing a user takes effect at once.

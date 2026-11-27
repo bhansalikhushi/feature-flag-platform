@@ -28,8 +28,7 @@ app.UseAuthorization();
 
 app.MapGroup("/v1/auth").MapAuth();
 app.MapGroup("/v1/organizations").MapOrganizations();
-// Open until API keys land.
-app.MapGroup("/v1/flags").MapEvaluation().AllowAnonymous();
+app.MapGroup("/v1/flags").MapEvaluation().RequireAuthorization(Policies.Evaluate);
 
 app.Run();
 

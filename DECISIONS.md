@@ -45,3 +45,12 @@
 - **Another organization's id returns 404,** not 403, so ids can't be probed.
 - **Passwords use ASP.NET Core's `PasswordHasher`** (salted PBKDF2). Login returns the same 401 for unknown email and wrong password. Registration does reveal whether an email is taken.
 - **The signing key must be configured** (32+ bytes) or the app won't start. The one in `appsettings.Development.json` is for local use only.
+
+## Day 4: API keys
+
+- **A key belongs to one environment** and decides the organization, project and environment of an evaluation, replacing Day 2's query parameters. User tokens can't evaluate and keys can't manage.
+- **Only a SHA-256 hash is stored,** and the key is shown once. A slow password hash isn't needed for a 256-bit random value.
+- **The key carries its organization id** (`ffk_{org}_{secret}`) so the lookup can be cached under that organization's version token. The id grants nothing: the hash covers the whole key.
+- **Key lookups are cached,** otherwise every evaluation would still hit the database. Revoking invalidates the organization; if that invalidation is lost, a revoked key works for up to 60 s.
+- **Version tokens expire after an hour,** because the organization id in a made-up key would otherwise leave a permanent Redis entry.
+- **Revoked keys are kept** as a record.

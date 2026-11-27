@@ -1,11 +1,10 @@
 using System.Text.Json;
-using FeatureFlags.Core.Evaluation;
 using StackExchange.Redis;
 
 namespace FeatureFlags.Api.Caching;
 
 /// <summary>
-/// Caches flag configuration in Redis. Each organization has a version token that is part of every
+/// Caches what evaluation needs (flag configuration and API key scopes) in Redis. Each organization has a version token that is part of every
 /// cache key; replacing the token makes all of that organization's entries unreachable at once.
 /// Redis being unavailable never fails a request: reads fall through to the database.
 /// </summary>
@@ -14,11 +13,13 @@ public class EvaluationCache(IConnectionMultiplexer redis, ILogger<EvaluationCac
     /// <summary>Upper bound on staleness if an invalidation is ever lost.</summary>
     public static readonly TimeSpan Ttl = TimeSpan.FromSeconds(60);
 
+    // Version tokens expire too: ids arrive in unauthenticated API keys, so they must not pile up forever.
+    private static readonly TimeSpan VersionTtl = TimeSpan.FromHours(1);
+
     private static string VersionKey(Guid orgId) => $"ff:v1:version:{orgId}";
 
-    /// <summary>Returns the cached config, or loads and caches it. A null load (not found) is not cached.</summary>
-    public async Task<FlagConfig?> GetOrLoadAsync(Guid orgId, string project, string environment, string flag,
-        Func<Task<FlagConfig?>> load)
+    /// <summary>Returns the cached value, or loads and caches it. A null load (not found) is not cached.</summary>
+    public async Task<T?> GetOrLoadAsync<T>(Guid orgId, string entry, Func<Task<T?>> load) where T : class
     {
         string? key = null;
         try
@@ -29,31 +30,31 @@ public class EvaluationCache(IConnectionMultiplexer redis, ILogger<EvaluationCac
             var version = await db.StringGetAsync(VersionKey(orgId));
             if (version.IsNull)
             {
-                await db.StringSetAsync(VersionKey(orgId), Guid.NewGuid().ToString("N"), when: When.NotExists);
+                await db.StringSetAsync(VersionKey(orgId), Guid.NewGuid().ToString("N"), VersionTtl, When.NotExists);
                 version = await db.StringGetAsync(VersionKey(orgId));
             }
-            key = $"ff:v1:flag:{orgId}:{version}:{project}:{environment}:{flag}";
+            key = $"ff:v1:{orgId}:{version}:{entry}";
 
             var cached = await db.StringGetAsync(key);
-            if (!cached.IsNull) return JsonSerializer.Deserialize<FlagConfig>(cached.ToString());
+            if (!cached.IsNull) return JsonSerializer.Deserialize<T>(cached.ToString());
         }
         catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
             logger.LogWarning(ex, "Redis read failed; evaluating from the database.");
         }
 
-        var config = await load();
-        if (config is null || key is null) return config;
+        var value = await load();
+        if (value is null || key is null) return value;
 
         try
         {
-            await redis.GetDatabase().StringSetAsync(key, JsonSerializer.Serialize(config), Ttl);
+            await redis.GetDatabase().StringSetAsync(key, JsonSerializer.Serialize(value), Ttl);
         }
         catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
             logger.LogWarning(ex, "Redis write failed; result was not cached.");
         }
-        return config;
+        return value;
     }
 
     /// <summary>Call after the database change has been committed.</summary>
@@ -62,7 +63,7 @@ public class EvaluationCache(IConnectionMultiplexer redis, ILogger<EvaluationCac
         try
         {
             // A fresh random token rather than a counter: if Redis evicts the key, an old version can't come back.
-            await redis.GetDatabase().StringSetAsync(VersionKey(orgId), Guid.NewGuid().ToString("N"));
+            await redis.GetDatabase().StringSetAsync(VersionKey(orgId), Guid.NewGuid().ToString("N"), VersionTtl);
         }
         catch (Exception ex) when (ex is RedisException or TimeoutException)
         {

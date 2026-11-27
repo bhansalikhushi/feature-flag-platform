@@ -10,7 +10,7 @@ public class EvaluationTests(ApiFixture api)
 {
     private readonly HttpClient _client = api.CreateClient();
 
-    private async Task<(Guid org, string baseUrl)> Setup(string flagKey = "new-ui")
+    private async Task<(HttpClient eval, string baseUrl)> Setup(string flagKey = "new-ui")
     {
         var org = await api.RegisterAsync(_client, "Eval Co");
         var baseUrl = $"/v1/organizations/{org.Id}/projects";
@@ -18,24 +18,25 @@ public class EvaluationTests(ApiFixture api)
         proj.EnsureSuccessStatusCode();
         var pid = (await proj.Content.ReadFromJsonAsync<ProjectResponse>())!.Id;
         baseUrl += $"/{pid}";
-        (await _client.PostAsJsonAsync($"{baseUrl}/environments", new CreateEnvironmentRequest("prod", "Production"))).EnsureSuccessStatusCode();
+        var envRes = await _client.PostAsJsonAsync($"{baseUrl}/environments", new CreateEnvironmentRequest("prod", "Production"));
+        var envId = (await envRes.Content.ReadFromJsonAsync<EnvironmentResponse>())!.Id;
         (await _client.PostAsJsonAsync($"{baseUrl}/flags", new CreateFlagRequest(flagKey, "New UI", null))).EnsureSuccessStatusCode();
-        return (org.Id, baseUrl);
+        return (await api.ApiKeyClientAsync(_client, $"{baseUrl}/environments/{envId}"), baseUrl);
     }
 
     private Task<HttpResponseMessage> SetState(string baseUrl, bool enabled, List<RuleDto>? rules = null, string flag = "new-ui") =>
         _client.PutAsJsonAsync($"{baseUrl}/flags/{flag}/environments/prod", new SetFlagStateRequest(enabled, rules));
 
-    private Task<HttpResponseMessage> Eval(Guid org, string query, string flag = "new-ui") =>
-        _client.GetAsync($"/v1/flags/evaluate?org={org}&project=web&environment=prod&flag={flag}&{query}");
+    private static Task<HttpResponseMessage> Eval(HttpClient eval, string query, string flag = "new-ui") =>
+        eval.GetAsync($"/v1/flags/evaluate?flag={flag}&{query}");
 
     private static RuleDto CountryIn(params string[] c) => new([new("country", ConditionOperator.In, [.. c])]);
 
     [Fact]
     public async Task Flag_never_turned_on_evaluates_off()
     {
-        var (org, _) = await Setup();
-        var body = await (await Eval(org, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>();
+        var (eval, _) = await Setup();
+        var body = await (await Eval(eval, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>();
         Assert.False(body!.Value);
         Assert.Equal("Disabled", body.Reason);
     }
@@ -43,9 +44,9 @@ public class EvaluationTests(ApiFixture api)
     [Fact]
     public async Task Enabled_flag_without_rules_is_on()
     {
-        var (org, url) = await Setup();
+        var (eval, url) = await Setup();
         (await SetState(url, true)).EnsureSuccessStatusCode();
-        var body = await (await Eval(org, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>();
+        var body = await (await Eval(eval, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>();
         Assert.True(body!.Value);
         Assert.Equal("Enabled", body.Reason);
     }
@@ -53,7 +54,7 @@ public class EvaluationTests(ApiFixture api)
     [Fact]
     public async Task Rules_target_by_country_plan_and_role()
     {
-        var (org, url) = await Setup();
+        var (eval, url) = await Setup();
         var rules = new List<RuleDto>
         {
             new([new("country", ConditionOperator.In, ["US"]), new("plan", ConditionOperator.In, ["pro"])]),
@@ -61,7 +62,7 @@ public class EvaluationTests(ApiFixture api)
         };
         (await SetState(url, true, rules)).EnsureSuccessStatusCode();
 
-        async Task<EvaluationResponse> Q(string q) => (await (await Eval(org, q)).Content.ReadFromJsonAsync<EvaluationResponse>())!;
+        async Task<EvaluationResponse> Q(string q) => (await (await Eval(eval, q)).Content.ReadFromJsonAsync<EvaluationResponse>())!;
 
         Assert.True((await Q("country=US&plan=pro")).Value);
         Assert.False((await Q("country=US&plan=free")).Value);
@@ -108,44 +109,39 @@ public class EvaluationTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task Missing_required_query_parameters_return_400()
+    public async Task Missing_flag_parameter_returns_400()
     {
-        var res = await _client.GetAsync("/v1/flags/evaluate?userId=u1");
-        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        var (eval, _) = await Setup();
+        Assert.Equal(HttpStatusCode.BadRequest, (await eval.GetAsync("/v1/flags/evaluate?userId=u1")).StatusCode);
     }
 
     [Fact]
-    public async Task Unknown_flag_environment_or_wrong_org_returns_404()
+    public async Task Unknown_flag_returns_404()
     {
-        var (org, _) = await Setup();
-        Assert.Equal(HttpStatusCode.NotFound, (await Eval(org, "userId=u1", "nope")).StatusCode);
-        var res = await _client.GetAsync($"/v1/flags/evaluate?org={org}&project=web&environment=nope&flag=new-ui");
-        Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await Eval(Guid.NewGuid(), "userId=u1")).StatusCode);
+        var (eval, _) = await Setup();
+        Assert.Equal(HttpStatusCode.NotFound, (await Eval(eval, "userId=u1", "nope")).StatusCode);
     }
 
     [Fact]
-    public async Task Evaluation_does_not_leak_flags_across_organizations()
+    public async Task A_key_only_sees_its_own_organization()
     {
-        var (orgA, urlA) = await Setup();
+        var (a, urlA) = await Setup();
         (await SetState(urlA, true)).EnsureSuccessStatusCode();
-        var (orgB, _) = await Setup(); // same project/env/flag keys, never enabled
-        var b = await (await Eval(orgB, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>();
-        Assert.False(b!.Value);
-        var a = await (await Eval(orgA, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>();
-        Assert.True(a!.Value);
+        var (b, _) = await Setup(); // same project/env/flag keys, never enabled
+        Assert.False((await (await Eval(b, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>())!.Value);
+        Assert.True((await (await Eval(a, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>())!.Value);
     }
 
     [Fact]
     public async Task Percentage_rollout_is_stable_and_survives_a_toggle_that_omits_it()
     {
-        var (org, url) = await Setup();
+        var (eval, url) = await Setup();
         (await _client.PutAsJsonAsync($"{url}/flags/new-ui/environments/prod",
             new SetFlagStateRequest(true, RolloutPercentage: 50))).EnsureSuccessStatusCode();
 
         // new-ui buckets: user-2 = 39 (inside 50%), user-1 = 82 (outside).
         async Task<EvaluationResponse> Q(string user) =>
-            (await (await Eval(org, $"userId={user}")).Content.ReadFromJsonAsync<EvaluationResponse>())!;
+            (await (await Eval(eval, $"userId={user}")).Content.ReadFromJsonAsync<EvaluationResponse>())!;
         Assert.True((await Q("user-2")).Value);
         Assert.True((await Q("user-2")).Value);
         Assert.Equal("RolloutExcluded", (await Q("user-1")).Reason);
