@@ -1,5 +1,6 @@
 using FeatureFlags.Api.Auditing;
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
@@ -12,7 +13,8 @@ namespace FeatureFlags.Api.Endpoints;
 
 public record CreateFlagRequest(string Key, string Name, string? Description);
 public record UpdateFlagRequest(string Name, string? Description);
-public record ConditionDto(string Attribute, ConditionOperator Operator, List<string> Values);
+public record ConditionDto(string Attribute,
+    [property: JsonConverter(typeof(JsonStringEnumConverter<ConditionOperator>))] ConditionOperator Operator, List<string> Values);
 public record RuleDto(List<ConditionDto> Conditions);
 /// <summary>
 /// Rules or RolloutPercentage omitted (null) leaves the existing value untouched; an empty rule list clears the rules.

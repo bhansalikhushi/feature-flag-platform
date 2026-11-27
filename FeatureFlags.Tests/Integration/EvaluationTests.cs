@@ -89,6 +89,17 @@ public class EvaluationTests(ApiFixture api)
         Assert.Empty(cleared!.Rules!);
     }
 
+    [Fact]
+    public async Task Rule_operators_are_readable_strings_on_the_wire()
+    {
+        var (_, url) = await Setup();
+        var body = """{"enabled":true,"rules":[{"conditions":[{"attribute":"plan","operator":"NotIn","values":["free"]}]}]}""";
+        var res = await _client.PutAsync($"{url}/flags/new-ui/environments/prod",
+            new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        res.EnsureSuccessStatusCode();
+        Assert.Contains("\"operator\":\"NotIn\"", await _client.GetStringAsync($"{url}/flags/new-ui"));
+    }
+
     [Theory]
     [InlineData("planet")]
     [InlineData("")]
