@@ -79,3 +79,11 @@
 - **Custom metrics** `ff.evaluations` (value, reason) and `ff.cache.lookups` (kind, result) avoid flag, user and organization tags, which would explode cardinality. Per-flag analytics would need an event pipeline.
 - **No Redis spans yet;** PostgreSQL and HTTP are traced.
 - **Readiness checks PostgreSQL only.** Redis is optional, so its outage shouldn't take instances out of rotation.
+
+## Day 5: Packaging and CI
+
+- **`docker compose up` runs everything.** The API applies migrations at startup (`Database:MigrateOnStartup`), which suits one instance. A multi-instance deployment should migrate as a separate release step.
+- **Compose ports are bound to localhost,** because the credentials in the file are public.
+- **No TLS in the container.** Terminate HTTPS at a proxy or load balancer in any real deployment.
+- **CI treats warnings as errors,** including NuGet advisories, so a newly published vulnerability can turn the build red without a code change.
+- **CI also starts the Compose stack** and runs `scripts/smoke-test.sh` against it.
