@@ -1,6 +1,17 @@
-@FeatureFlags.Api_HostAddress = http://localhost:5217
+@host = http://localhost:5217
+# Paste a key from POST .../environments/{envId}/api-keys
+@apiKey = ffk_replace_me
 
-GET {{FeatureFlags.Api_HostAddress}}/weatherforecast/
-Accept: application/json
+GET {{host}}/health/ready
 
 ###
+
+POST {{host}}/v1/auth/register
+Content-Type: application/json
+
+{ "organizationName": "Acme", "email": "you@example.com", "password": "a-long-password" }
+
+###
+
+GET {{host}}/v1/flags/evaluate?flag=new-checkout&userId=user-42&country=US&plan=pro
+X-Api-Key: {{apiKey}}
