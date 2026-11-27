@@ -60,8 +60,10 @@ public static class FlagEndpoints
 
         g.MapPut("/{flagKey}", async (Guid orgId, Guid projectId, string flagKey, UpdateFlagRequest req, AppDbContext db, ClaimsPrincipal actor) =>
         {
-            if (!Validation.IsValidName(req.Name))
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = ["Name is required (max 200 chars)."] });
+            var errors = new Dictionary<string, string[]>();
+            if (!Validation.IsValidName(req.Name)) errors["name"] = ["Name is required (max 200 chars)."];
+            if (req.Description is { Length: > 1000 }) errors["description"] = ["Description is max 1000 chars."];
+            if (errors.Count > 0) return Results.ValidationProblem(errors);
 
             var f = await Scoped(db, orgId, projectId).FirstOrDefaultAsync(x => x.Key == flagKey);
             if (f is null) return Results.NotFound();
