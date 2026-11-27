@@ -1,4 +1,28 @@
+# Local development only: the credentials here are not secrets.
+# Ports are bound to localhost so nothing is exposed to the network.
 services:
+  api:
+    build: .
+    environment:
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=featureflags;Username=flags;Password=flags_dev_password
+      ConnectionStrings__Redis: redis:6379
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-local-development-only-signing-key-not-for-production}
+      Database__MigrateOnStartup: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    healthcheck:
+      # The runtime image has no curl, so speak HTTP through bash.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   postgres:
     image: postgres:16
     environment:
@@ -6,7 +30,7 @@ services:
       POSTGRES_PASSWORD: flags_dev_password
       POSTGRES_DB: featureflags
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -18,7 +42,7 @@ services:
   redis:
     image: redis:7
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
