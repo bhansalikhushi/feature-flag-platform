@@ -136,4 +136,33 @@ public class EvaluationTests(ApiFixture api)
         var a = await (await Eval(orgA, "userId=u1")).Content.ReadFromJsonAsync<EvaluationResponse>();
         Assert.True(a!.Value);
     }
+
+    [Fact]
+    public async Task Percentage_rollout_is_stable_and_survives_a_toggle_that_omits_it()
+    {
+        var (org, url) = await Setup();
+        (await _client.PutAsJsonAsync($"{url}/flags/new-ui/environments/prod",
+            new SetFlagStateRequest(true, RolloutPercentage: 50))).EnsureSuccessStatusCode();
+
+        // new-ui buckets: user-2 = 39 (inside 50%), user-1 = 82 (outside).
+        async Task<EvaluationResponse> Q(string user) =>
+            (await (await Eval(org, $"userId={user}")).Content.ReadFromJsonAsync<EvaluationResponse>())!;
+        Assert.True((await Q("user-2")).Value);
+        Assert.True((await Q("user-2")).Value);
+        Assert.Equal("RolloutExcluded", (await Q("user-1")).Reason);
+
+        var toggled = await (await SetState(url, true)).Content.ReadFromJsonAsync<FlagEnvironmentState>();
+        Assert.Equal(50, toggled!.RolloutPercentage);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(101)]
+    public async Task Out_of_range_rollout_percentage_is_rejected(int percentage)
+    {
+        var (_, url) = await Setup();
+        var res = await _client.PutAsJsonAsync($"{url}/flags/new-ui/environments/prod",
+            new SetFlagStateRequest(true, RolloutPercentage: percentage));
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+    }
 }

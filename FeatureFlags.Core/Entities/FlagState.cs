@@ -10,6 +10,8 @@ public class FlagState
     public bool Enabled { get; set; }
     /// <summary>Targeting rules, stored as JSON. Empty means everyone gets the flag when it is enabled.</summary>
     public List<TargetingRule> Rules { get; set; } = [];
+    /// <summary>Share of eligible users (0-100) who get the flag.</summary>
+    public int RolloutPercentage { get; set; } = 100;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
     public Flag? Flag { get; set; }

@@ -10,6 +10,8 @@ public enum EvaluationReason
     RuleMatch,
     /// <summary>The flag is on but has rules and none matched this user.</summary>
     NoRuleMatch,
+    /// <summary>The user was eligible but falls outside the rollout percentage (or has no user id).</summary>
+    RolloutExcluded,
 }
 
 public record EvaluationResult(bool Value, EvaluationReason Reason, int? MatchedRuleIndex = null);
@@ -30,17 +32,27 @@ public static class FlagEvaluator
     /// <summary>
     /// Disabled flags are always off. Enabled flags with no rules are on for everyone.
     /// Enabled flags with rules are on only if any rule matches (OR across rules, AND within a rule).
+    /// The rollout percentage then applies to whoever passed the rules.
     /// </summary>
-    public static EvaluationResult Evaluate(bool enabled, IReadOnlyList<TargetingRule> rules, EvaluationContext context)
+    public static EvaluationResult Evaluate(string flagKey, bool enabled, IReadOnlyList<TargetingRule> rules,
+        int rolloutPercentage, EvaluationContext context)
     {
         if (!enabled) return new(false, EvaluationReason.Disabled);
-        if (rules.Count == 0) return new(true, EvaluationReason.Enabled);
+        if (rules.Count == 0) return Rollout(new(true, EvaluationReason.Enabled), flagKey, rolloutPercentage, context);
 
         for (var i = 0; i < rules.Count; i++)
             if (RuleMatches(rules[i], context))
-                return new(true, EvaluationReason.RuleMatch, i);
+                return Rollout(new(true, EvaluationReason.RuleMatch, i), flagKey, rolloutPercentage, context);
 
         return new(false, EvaluationReason.NoRuleMatch);
+    }
+
+    // At 100% no user id is needed. Below that, a user we can't identify can't be bucketed, so they're left out.
+    private static EvaluationResult Rollout(EvaluationResult eligible, string flagKey, int percentage, EvaluationContext ctx)
+    {
+        var included = percentage >= 100
+            || (!string.IsNullOrWhiteSpace(ctx.UserId) && RolloutBucketer.Bucket(flagKey, ctx.UserId) < percentage);
+        return included ? eligible : eligible with { Value = false, Reason = EvaluationReason.RolloutExcluded };
     }
 
     // A rule with no conditions never matches: an empty rule is almost certainly a mistake,

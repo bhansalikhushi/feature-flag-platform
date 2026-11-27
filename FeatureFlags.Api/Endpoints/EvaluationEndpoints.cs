@@ -41,8 +41,8 @@ public static class EvaluationEndpoints
             if (plan is not null) attrs["plan"] = plan;
             if (role is not null) attrs["role"] = role;
 
-            var result = FlagEvaluator.Evaluate(state?.Enabled ?? false, state?.Rules ?? [],
-                new EvaluationContext { UserId = userId, Attributes = attrs });
+            var result = FlagEvaluator.Evaluate(flag!, state?.Enabled ?? false, state?.Rules ?? [],
+                state?.RolloutPercentage ?? 100, new EvaluationContext { UserId = userId, Attributes = attrs });
 
             return Results.Ok(new EvaluationResponse(flag!, env.Key, result.Value, result.Reason.ToString(), result.MatchedRuleIndex));
         });

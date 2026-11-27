@@ -10,9 +10,12 @@ public record CreateFlagRequest(string Key, string Name, string? Description);
 public record UpdateFlagRequest(string Name, string? Description);
 public record ConditionDto(string Attribute, ConditionOperator Operator, List<string> Values);
 public record RuleDto(List<ConditionDto> Conditions);
-/// <summary>Rules omitted (null) leaves existing rules untouched; an empty list clears them.</summary>
-public record SetFlagStateRequest(bool Enabled, List<RuleDto>? Rules = null);
-public record FlagEnvironmentState(string EnvironmentKey, bool Enabled, DateTime UpdatedAt, IReadOnlyList<RuleDto>? Rules = null);
+/// <summary>
+/// Rules or RolloutPercentage omitted (null) leaves the existing value untouched; an empty rule list clears the rules.
+/// </summary>
+public record SetFlagStateRequest(bool Enabled, List<RuleDto>? Rules = null, int? RolloutPercentage = null);
+public record FlagEnvironmentState(string EnvironmentKey, bool Enabled, DateTime UpdatedAt,
+    IReadOnlyList<RuleDto> Rules, int RolloutPercentage);
 public record FlagResponse(Guid Id, Guid ProjectId, string Key, string Name, string? Description,
     DateTime CreatedAt, IReadOnlyList<FlagEnvironmentState> States);
 
@@ -80,6 +83,8 @@ public static class FlagEndpoints
         {
             if (req.Rules is not null && ValidateRules(req.Rules) is { Count: > 0 } ruleErrors)
                 return Results.ValidationProblem(ruleErrors);
+            if (req.RolloutPercentage is < 0 or > 100)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["rolloutPercentage"] = ["Must be between 0 and 100."] });
 
             var flag = await Scoped(db, orgId, projectId).FirstOrDefaultAsync(f => f.Key == flagKey);
             var env = await db.Environments.FirstOrDefaultAsync(e => e.ProjectId == projectId && e.Key == envKey
@@ -94,9 +99,11 @@ public static class FlagEndpoints
             }
             state.Enabled = req.Enabled;
             if (req.Rules is not null) state.Rules = req.Rules.Select(ToRule).ToList();
+            if (req.RolloutPercentage is { } percentage) state.RolloutPercentage = percentage;
             state.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
-            return Results.Ok(new FlagEnvironmentState(env.Key, state.Enabled, state.UpdatedAt, (state.Rules ?? []).Select(ToDto).ToList()));
+            return Results.Ok(new FlagEnvironmentState(env.Key, state.Enabled, state.UpdatedAt, (state.Rules ?? []).Select(ToDto).ToList(),
+                state.RolloutPercentage));
         });
 
         return project;
@@ -149,6 +156,7 @@ public static class FlagEndpoints
 
     private static FlagResponse ToResponse(Flag f) => new(f.Id, f.ProjectId, f.Key, f.Name, f.Description, f.CreatedAt,
         f.States.Where(s => s.Environment != null)
-            .Select(s => new FlagEnvironmentState(s.Environment!.Key, s.Enabled, s.UpdatedAt, (s.Rules ?? []).Select(ToDto).ToList()))
+            .Select(s => new FlagEnvironmentState(s.Environment!.Key, s.Enabled, s.UpdatedAt, (s.Rules ?? []).Select(ToDto).ToList(),
+                s.RolloutPercentage))
             .OrderBy(s => s.EnvironmentKey).ToList());
 }

@@ -11,3 +11,14 @@
 - **Rules on `PUT .../environments/{env}`:** `rules` omitted keeps existing rules, `[]` clears them, so toggling a flag can't wipe targeting by accident.
 - **Evaluation is a pure function in `Core`** (`FlagEvaluator`) with no I/O, so it is unit-tested without a database and reusable for caching on Day 3.
 - **`GET /v1/flags/evaluate` takes `org`, `project`, `environment`, `flag` as query params for now.** It is unauthenticated until Day 4 introduces API keys, which will resolve the org/environment instead of the caller naming them. The query is scoped by org id so one tenant can't read another's flags.
+
+## Day 3: Percentage rollouts
+
+- **Bucketing is `SHA-256("flagKey:userId")`, first 4 bytes big-endian, mod 100.** A user is included when their bucket is below the percentage. `string.GetHashCode` is randomised per process, so it would give different answers after a restart or on another instance. Reference values are pinned in tests because changing the formula reshuffles every live rollout.
+- **Raising a percentage only adds users**, since buckets never move. Including the flag key means different flags pick different users, so the same people aren't always first.
+- **The same flag key and user id get the same bucket in every environment and tenant.** This follows from hashing only those two. A per-flag salt would be needed to reshuffle.
+- **Percentage is per environment and applies after targeting rules:** "50% of pro users". There are no per-rule percentages.
+- **No user id means excluded below 100%.** We can't bucket someone we can't identify, and a random answer would flicker between requests. At 100% no id is needed.
+- **User ids are case-sensitive** (unlike attribute values): they are opaque identifiers.
+- **Whole percentages only**, so the smallest step is 1% of users.
+- **Existing rows migrate to 100%** so adding the column doesn't switch off live flags.
