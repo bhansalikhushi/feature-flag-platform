@@ -1,3 +1,4 @@
+using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -38,11 +39,12 @@ public static class EnvironmentEndpoints
                 .Where(e => e.ProjectId == projectId && e.Project!.OrganizationId == orgId)
                 .OrderBy(e => e.Key).Select(e => ToResponse(e)).ToListAsync());
 
-        g.MapDelete("/{envId:guid}", async (Guid orgId, Guid projectId, Guid envId, AppDbContext db) =>
+        g.MapDelete("/{envId:guid}", async (Guid orgId, Guid projectId, Guid envId, AppDbContext db, EvaluationCache cache) =>
         {
             var deleted = await db.Environments
                 .Where(e => e.Id == envId && e.ProjectId == projectId && e.Project!.OrganizationId == orgId)
                 .ExecuteDeleteAsync();
+            if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
         });
 

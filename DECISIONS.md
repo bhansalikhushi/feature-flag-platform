@@ -22,3 +22,15 @@
 - **User ids are case-sensitive** (unlike attribute values): they are opaque identifiers.
 - **Whole percentages only**, so the smallest step is 1% of users.
 - **Existing rows migrate to 100%** so adding the column doesn't switch off live flags.
+
+## Day 3: Caching
+
+- **What is cached:** one flag's config in one environment (`enabled`, rules, percentage), not the per-user result. One entry serves every user, and evaluation stays a pure function in `Core`.
+- **Invalidation by version token.** Every cache key includes its organization's current token; a write replaces the token, orphaning all that organization's entries. A single operation covers cascading deletes (organization, project, environment) without `SCAN` or tracking which keys exist. The cost is two Redis reads per hit, and one flag change also evicts the organization's other flags. Changes are rare next to evaluations.
+- **The token is read before the database.** A reader that races a write stores its stale result under the old token, where nothing will read it. Deleting individual keys would not close this race.
+- **Random token, not a counter,** so an evicted token can't restart at a number whose old entries still exist.
+- **Invalidate after the commit,** never before, or a reader could re-cache the old row.
+- **Redis is optional at runtime.** If it's down, evaluation reads the database and writes still succeed; commands fail fast with a 500 ms timeout.
+- **Known staleness window:** if the database commits but invalidating fails (or the process dies in between), old config can be served until the 60 s TTL expires. This matters for a kill switch; closing it would need an outbox or retry.
+- **Not-found is not cached,** so newly created flags need no invalidation. Requests for unknown keys always reach the database (rate limiting arrives on Day 4).
+- **Renaming a flag doesn't invalidate:** names and descriptions aren't part of evaluation.

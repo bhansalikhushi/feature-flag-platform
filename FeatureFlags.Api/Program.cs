@@ -1,11 +1,17 @@
+using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Api.Endpoints;
 using Microsoft.EntityFrameworkCore;
+using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDbContext<AppDbContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
+builder.Services.AddSingleton<IConnectionMultiplexer>(sp => RedisConnection.Connect(
+    sp.GetRequiredService<IConfiguration>().GetConnectionString("Redis")
+        ?? throw new InvalidOperationException("ConnectionStrings:Redis is not configured.")));
+builder.Services.AddSingleton<EvaluationCache>();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();

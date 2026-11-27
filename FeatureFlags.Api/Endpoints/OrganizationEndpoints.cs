@@ -1,3 +1,4 @@
+using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
 using FeatureFlags.Core.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -42,9 +43,10 @@ public static class OrganizationEndpoints
             return Results.Ok(ToResponse(org));
         });
 
-        g.MapDelete("/{orgId:guid}", async (Guid orgId, AppDbContext db) =>
+        g.MapDelete("/{orgId:guid}", async (Guid orgId, AppDbContext db, EvaluationCache cache) =>
         {
             var deleted = await db.Organizations.Where(o => o.Id == orgId).ExecuteDeleteAsync();
+            if (deleted > 0) await cache.InvalidateOrganizationAsync(orgId);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
         });
 
