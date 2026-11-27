@@ -480,3 +480,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Build output written to a folder literally named "bin\Debug" (backslash in the name)
+bin\\*/
