@@ -71,3 +71,11 @@
 - **Callers with bad credentials are limited by IP,** because the limiter runs after authentication but before authorization. A well-formed but unknown API key still costs a database lookup before it's counted.
 - **Limits are in memory, per instance.** With N instances a caller gets up to N times the limit; a Redis-backed limiter would be needed to share them.
 - **Behind a proxy every caller shares the proxy's IP** until forwarded headers are configured (a deployment concern).
+
+## Day 5: Observability
+
+- **JSON logs outside development,** with trace and span ids. One line per request logs the route template, not the URL: evaluation query strings carry user ids and attributes.
+- **OpenTelemetry traces, metrics and logs** are exported over OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+- **Custom metrics** `ff.evaluations` (value, reason) and `ff.cache.lookups` (kind, result) avoid flag, user and organization tags, which would explode cardinality. Per-flag analytics would need an event pipeline.
+- **No Redis spans yet;** PostgreSQL and HTTP are traced.
+- **Readiness checks PostgreSQL only.** Redis is optional, so its outage shouldn't take instances out of rotation.

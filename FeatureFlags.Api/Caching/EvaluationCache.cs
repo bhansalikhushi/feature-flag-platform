@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FeatureFlags.Api.Observability;
 using StackExchange.Redis;
 
 namespace FeatureFlags.Api.Caching;
@@ -8,7 +9,7 @@ namespace FeatureFlags.Api.Caching;
 /// cache key; replacing the token makes all of that organization's entries unreachable at once.
 /// Redis being unavailable never fails a request: reads fall through to the database.
 /// </summary>
-public class EvaluationCache(IConnectionMultiplexer redis, ILogger<EvaluationCache> logger)
+public class EvaluationCache(IConnectionMultiplexer redis, ILogger<EvaluationCache> logger, Telemetry telemetry)
 {
     /// <summary>Upper bound on staleness if an invalidation is ever lost.</summary>
     public static readonly TimeSpan Ttl = TimeSpan.FromSeconds(60);
@@ -22,6 +23,7 @@ public class EvaluationCache(IConnectionMultiplexer redis, ILogger<EvaluationCac
     public async Task<T?> GetOrLoadAsync<T>(Guid orgId, string entry, Func<Task<T?>> load) where T : class
     {
         string? key = null;
+        var kind = entry[..entry.IndexOf(':')];
         try
         {
             var db = redis.GetDatabase();
@@ -36,10 +38,16 @@ public class EvaluationCache(IConnectionMultiplexer redis, ILogger<EvaluationCac
             key = $"ff:v1:{orgId}:{version}:{entry}";
 
             var cached = await db.StringGetAsync(key);
-            if (!cached.IsNull) return JsonSerializer.Deserialize<T>(cached.ToString());
+            if (!cached.IsNull)
+            {
+                telemetry.CacheLookup(kind, "hit");
+                return JsonSerializer.Deserialize<T>(cached.ToString());
+            }
+            telemetry.CacheLookup(kind, "miss");
         }
         catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
+            telemetry.CacheLookup(kind, "error");
             logger.LogWarning(ex, "Redis read failed; evaluating from the database.");
         }
 

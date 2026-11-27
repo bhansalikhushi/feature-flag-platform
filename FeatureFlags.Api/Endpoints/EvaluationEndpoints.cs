@@ -2,6 +2,7 @@ using System.Security.Claims;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
+using FeatureFlags.Api.Observability;
 using FeatureFlags.Core.Evaluation;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,7 +17,7 @@ public static class EvaluationEndpoints
         // GET /v1/flags/evaluate?flag=new-ui&userId=u1&country=US&plan=pro&role=admin  with X-Api-Key.
         // The key decides the organization, project and environment.
         g.MapGet("/evaluate", async (string? flag, string? userId, string? country, string? plan, string? role,
-            ClaimsPrincipal caller, AppDbContext db, EvaluationCache cache) =>
+            ClaimsPrincipal caller, AppDbContext db, EvaluationCache cache, Telemetry telemetry) =>
         {
             if (string.IsNullOrWhiteSpace(flag))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["flag"] = ["flag is required."] });
@@ -37,6 +38,7 @@ public static class EvaluationEndpoints
             var result = FlagEvaluator.Evaluate(flag, config.Enabled, config.Rules, config.RolloutPercentage,
                 new EvaluationContext { UserId = userId, Attributes = attrs });
 
+            telemetry.Evaluated(result.Value, result.Reason.ToString());
             return Results.Ok(new EvaluationResponse(flag, environment, result.Value, result.Reason.ToString(), result.MatchedRuleIndex));
         });
 
