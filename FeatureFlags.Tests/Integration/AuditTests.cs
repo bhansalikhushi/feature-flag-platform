@@ -25,7 +25,7 @@ public class AuditTests(ApiFixture api)
     }
 
     private async Task<List<AuditResponse>> Audit(Guid org) =>
-        (await _admin.GetFromJsonAsync<List<AuditResponse>>($"/v1/organizations/{org}/audit"))!;
+        (await _admin.GetFromJsonAsync<Paged<AuditResponse>>($"/v1/organizations/{org}/audit?pageSize=100"))!.Items.ToList();
 
     [Fact]
     public async Task Flag_history_shows_who_changed_what_newest_first()
@@ -35,7 +35,7 @@ public class AuditTests(ApiFixture api)
         (await _admin.PutAsJsonAsync($"{url}/flags/f/environments/prod",
             new SetFlagStateRequest(true, RolloutPercentage: 25))).EnsureSuccessStatusCode();
 
-        var history = (await _admin.GetFromJsonAsync<List<AuditResponse>>($"{url}/flags/f/history"))!;
+        var history = (await _admin.GetFromJsonAsync<Paged<AuditResponse>>($"{url}/flags/f/history"))!.Items;
 
         Assert.Equal(["flag.state_changed", "flag.state_changed", "flag.created"], history.Select(h => h.Action));
         var latest = history[0];
@@ -54,7 +54,7 @@ public class AuditTests(ApiFixture api)
         (await _admin.DeleteAsync($"{url}/flags/f")).EnsureSuccessStatusCode();
         (await _admin.PostAsJsonAsync($"{url}/flags", new CreateFlagRequest("f", "Again", null))).EnsureSuccessStatusCode();
 
-        Assert.Single((await _admin.GetFromJsonAsync<List<AuditResponse>>($"{url}/flags/f/history"))!);
+        Assert.Single((await _admin.GetFromJsonAsync<Paged<AuditResponse>>($"{url}/flags/f/history"))!.Items);
         Assert.Contains(await Audit(org), a => a.Action == "flag.deleted" && a.EntityName == "f" && a.After is null);
     }
 
@@ -88,7 +88,7 @@ public class AuditTests(ApiFixture api)
             _admin.PutAsJsonAsync($"{url}/flags/f/environments/prod", new SetFlagStateRequest(true, RolloutPercentage: i * 10))));
 
         Assert.All(responses, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
-        var history = (await _admin.GetFromJsonAsync<List<AuditResponse>>($"{url}/flags/f/history"))!;
+        var history = (await _admin.GetFromJsonAsync<Paged<AuditResponse>>($"{url}/flags/f/history"))!.Items;
         Assert.Equal(responses.Count(r => r.IsSuccessStatusCode), history.Count(h => h.Action == "flag.state_changed"));
     }
 }

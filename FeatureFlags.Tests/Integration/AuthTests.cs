@@ -41,7 +41,7 @@ public class AuthTests(ApiFixture api)
     public async Task Token_signed_with_another_key_is_rejected()
     {
         var org = await api.RegisterAsync(_admin);
-        var me = (await _admin.GetFromJsonAsync<List<UserResponse>>($"/v1/organizations/{org.Id}/users"))!.Single();
+        var me = (await _admin.GetFromJsonAsync<Paged<UserResponse>>($"/v1/organizations/{org.Id}/users"))!.Items.Single();
         var forged = new TokenIssuer(new string('x', 40))
             .Issue(new User { Id = me.Id, OrganizationId = org.Id, Email = me.Email }).Token;
         var client = api.CreateClient();
@@ -112,7 +112,7 @@ public class AuthTests(ApiFixture api)
     public async Task The_last_admin_cannot_be_demoted_or_removed()
     {
         var org = await api.RegisterAsync(_admin);
-        var me = (await _admin.GetFromJsonAsync<List<UserResponse>>($"/v1/organizations/{org.Id}/users"))!.Single();
+        var me = (await _admin.GetFromJsonAsync<Paged<UserResponse>>($"/v1/organizations/{org.Id}/users"))!.Items.Single();
         var url = $"/v1/organizations/{org.Id}/users/{me.Id}";
         Assert.Equal(HttpStatusCode.Conflict, (await _admin.PutAsJsonAsync(url, new ChangeRoleRequest(Role.Editor))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await _admin.DeleteAsync(url)).StatusCode);

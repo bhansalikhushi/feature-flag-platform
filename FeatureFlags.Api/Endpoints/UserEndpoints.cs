@@ -20,9 +20,8 @@ public static class UserEndpoints
     {
         var g = org.MapGroup("/users").RequireAuthorization(Policies.Admin);
 
-        g.MapGet("/", async (Guid orgId, AppDbContext db) =>
-            await db.Users.AsNoTracking().Where(u => u.OrganizationId == orgId).OrderBy(u => u.Email)
-                .Select(u => new UserResponse(u.Id, u.Email, u.Role, u.CreatedAt)).ToListAsync());
+        g.MapGet("/", (Guid orgId, [AsParameters] PageQuery paging, AppDbContext db) =>
+            paging.ApplyAsync(db.Users.AsNoTracking().Where(u => u.OrganizationId == orgId).OrderBy(u => u.Email), ToResponse));
 
         g.MapPost("/", async (Guid orgId, CreateUserRequest req, AppDbContext db, IPasswordHasher<User> hasher,
             ClaimsPrincipal actor) =>

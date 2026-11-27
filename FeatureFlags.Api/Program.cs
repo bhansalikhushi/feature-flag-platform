@@ -1,3 +1,4 @@
+using FeatureFlags.Api;
 using FeatureFlags.Api.Auth;
 using FeatureFlags.Api.Caching;
 using FeatureFlags.Api.Data;
@@ -14,6 +15,7 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp => RedisConnection.Conn
         ?? throw new InvalidOperationException("ConnectionStrings:Redis is not configured.")));
 builder.Services.AddSingleton<EvaluationCache>();
 builder.AddAppAuth();
+builder.AddAppRateLimiting();
 builder.Services.AddExceptionHandler<ConflictExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
@@ -27,11 +29,14 @@ if (app.Environment.IsDevelopment())
 
 app.UseExceptionHandler();
 app.UseAuthentication();
+// Between the two: callers are identified, and rejected credentials still count against the limit.
+app.UseRateLimiter();
 app.UseAuthorization();
 
-app.MapGroup("/v1/auth").MapAuth();
+app.MapGroup("/v1/auth").MapAuth().RequireRateLimiting(RateLimiting.Auth);
 app.MapGroup("/v1/organizations").MapOrganizations();
-app.MapGroup("/v1/flags").MapEvaluation().RequireAuthorization(Policies.Evaluate);
+app.MapGroup("/v1/flags").MapEvaluation().RequireAuthorization(Policies.Evaluate)
+    .RequireRateLimiting(RateLimiting.Evaluation);
 
 app.Run();
 

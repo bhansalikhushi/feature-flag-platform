@@ -35,12 +35,12 @@ public static class ApiKeyEndpoints
                 new CreatedApiKeyResponse(key.Id, key.Name, token));
         });
 
-        g.MapGet("/", async (Guid orgId, Guid projectId, Guid envId, AppDbContext db) =>
-        {
-            if (!await EnvironmentExists(db, orgId, projectId, envId)) return Results.NotFound();
-            return Results.Ok(await db.ApiKeys.AsNoTracking().Where(k => k.EnvironmentId == envId).OrderBy(k => k.CreatedAt)
-                .Select(k => new ApiKeyResponse(k.Id, k.Name, k.Hint, k.CreatedAt, k.RevokedAt)).ToListAsync());
-        });
+        g.MapGet("/", async (Guid orgId, Guid projectId, Guid envId, [AsParameters] PageQuery paging, AppDbContext db) =>
+            await EnvironmentExists(db, orgId, projectId, envId)
+                ? await paging.ApplyAsync(db.ApiKeys.AsNoTracking().Where(k => k.EnvironmentId == envId)
+                        .OrderBy(k => k.CreatedAt).ThenBy(k => k.Id),
+                    k => new ApiKeyResponse(k.Id, k.Name, k.Hint, k.CreatedAt, k.RevokedAt))
+                : Results.NotFound());
 
         // Revoking keeps the row, so there is a record that the key existed.
         g.MapDelete("/{keyId:guid}", async (Guid orgId, Guid projectId, Guid envId, Guid keyId, AppDbContext db, EvaluationCache cache,

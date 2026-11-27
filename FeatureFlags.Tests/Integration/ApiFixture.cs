@@ -22,6 +22,9 @@ public class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     {
         await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync());
         UseSetting("Jwt:SigningKey", "integration-test-signing-key-0123456789");
+        // Effectively unlimited; RateLimitTests lowers them on its own server.
+        foreach (var limit in new[] { "AuthPerMinute", "ManagementPerMinute", "EvaluationPerSecond", "EvaluationBurst" })
+            UseSetting($"RateLimits:{limit}", "1000000");
         UseSetting("ConnectionStrings:Redis", _redis.GetConnectionString());
         UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
         using var scope = Services.CreateScope();

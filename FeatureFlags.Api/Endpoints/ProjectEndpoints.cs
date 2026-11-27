@@ -39,9 +39,8 @@ public static class ProjectEndpoints
             return Results.Created($"/v1/organizations/{orgId}/projects/{project.Id}", ToResponse(project));
         }).RequireAuthorization(Policies.Editor);
 
-        g.MapGet("/", async (Guid orgId, AppDbContext db) =>
-            await db.Projects.AsNoTracking().Where(p => p.OrganizationId == orgId)
-                .OrderBy(p => p.Key).Select(p => ToResponse(p)).ToListAsync());
+        g.MapGet("/", (Guid orgId, [AsParameters] PageQuery paging, AppDbContext db) =>
+            paging.ApplyAsync(db.Projects.AsNoTracking().Where(p => p.OrganizationId == orgId).OrderBy(p => p.Key), ToResponse));
 
         g.MapGet("/{projectId:guid}", async (Guid orgId, Guid projectId, AppDbContext db) =>
             await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.Id == projectId && p.OrganizationId == orgId) is { } p

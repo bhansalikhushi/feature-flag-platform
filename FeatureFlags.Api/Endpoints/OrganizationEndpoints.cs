@@ -16,7 +16,8 @@ public static class OrganizationEndpoints
     public static RouteGroupBuilder MapOrganizations(this RouteGroupBuilder g)
     {
         // Organizations are created by registering (see AuthEndpoints); there is no cross-tenant list.
-        var org = g.MapGroup("/{orgId:guid}").RequireAuthorization(Policies.Viewer).RequireOwnOrganization();
+        var org = g.MapGroup("/{orgId:guid}").RequireAuthorization(Policies.Viewer).RequireOwnOrganization()
+            .RequireRateLimiting(RateLimiting.Management);
 
         org.MapGet("/", async (Guid orgId, AppDbContext db) =>
             await db.Organizations.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orgId) is { } found

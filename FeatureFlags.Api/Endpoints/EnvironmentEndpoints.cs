@@ -38,10 +38,10 @@ public static class EnvironmentEndpoints
             return Results.Created($"/v1/organizations/{orgId}/projects/{projectId}/environments/{env.Id}", ToResponse(env));
         }).RequireAuthorization(Policies.Editor);
 
-        g.MapGet("/", async (Guid orgId, Guid projectId, AppDbContext db) =>
-            await db.Environments.AsNoTracking()
+        g.MapGet("/", (Guid orgId, Guid projectId, [AsParameters] PageQuery paging, AppDbContext db) =>
+            paging.ApplyAsync(db.Environments.AsNoTracking()
                 .Where(e => e.ProjectId == projectId && e.Project!.OrganizationId == orgId)
-                .OrderBy(e => e.Key).Select(e => ToResponse(e)).ToListAsync());
+                .OrderBy(e => e.Key), ToResponse));
 
         g.MapDelete("/{envId:guid}", async (Guid orgId, Guid projectId, Guid envId, AppDbContext db, EvaluationCache cache,
             ClaimsPrincipal actor) =>

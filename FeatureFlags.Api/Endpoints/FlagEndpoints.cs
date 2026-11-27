@@ -50,11 +50,8 @@ public static class FlagEndpoints
             return Results.Created($"/v1/organizations/{orgId}/projects/{projectId}/flags/{flag.Key}", ToResponse(flag));
         }).RequireAuthorization(Policies.Editor);
 
-        g.MapGet("/", async (Guid orgId, Guid projectId, AppDbContext db) =>
-        {
-            var flags = await Scoped(db, orgId, projectId).AsNoTracking().OrderBy(f => f.Key).ToListAsync();
-            return flags.Select(ToResponse).ToList();
-        });
+        g.MapGet("/", (Guid orgId, Guid projectId, [AsParameters] PageQuery paging, AppDbContext db) =>
+            paging.ApplyAsync(Scoped(db, orgId, projectId).AsNoTracking().OrderBy(f => f.Key), ToResponse));
 
         g.MapGet("/{flagKey}", async (Guid orgId, Guid projectId, string flagKey, AppDbContext db) =>
             await Scoped(db, orgId, projectId).AsNoTracking().FirstOrDefaultAsync(f => f.Key == flagKey) is { } f

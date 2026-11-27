@@ -63,3 +63,11 @@
 - **Cascaded deletes get one entry** for the thing deleted, not one per child. Deleting an environment doesn't appear in each flag's history.
 - **Optimistic concurrency on flag state** (`xmin`): racing writes get a 409 instead of silently overwriting each other and logging a stale "before". Other entities are still last-writer-wins.
 - **No password or key hashes** go into snapshots. There is no retention limit yet.
+
+## Day 4: Pagination and rate limiting
+
+- **Offset pagination** (`page`, `pageSize` up to 100) with a total count, on every list. Simple, and these lists are small. The audit log is the one that could outgrow it: new entries shift later pages, so a cursor would be the next step.
+- **Three limits,** configurable under `RateLimits`: login and registration 10/min per IP; management 300/min per user; evaluation 100/s with a burst of 200 per API key.
+- **Callers with bad credentials are limited by IP,** because the limiter runs after authentication but before authorization. A well-formed but unknown API key still costs a database lookup before it's counted.
+- **Limits are in memory, per instance.** With N instances a caller gets up to N times the limit; a Redis-backed limiter would be needed to share them.
+- **Behind a proxy every caller shares the proxy's IP** until forwarded headers are configured (a deployment concern).
